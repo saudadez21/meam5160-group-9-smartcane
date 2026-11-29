@@ -11,10 +11,18 @@ from smartcane.sensors.vl53l8cx import VL53L8CX
 from smartcane.vision.tof_projection import camera_order
 
 TOF_MAX_FRAME_GAP_NS = 150_000_000
+# The sensor drops out on power dips or loose wires: start it again after a pause,
+# and treat a long silence (no frame though ranging) as a dropout too.
+TOF_RECONNECT_DELAY_S = 1.0
+TOF_STALL_NS = 2_000_000_000
 
 
 class ToFPreview:
-    """Read ToF independently of the frame processing and preview requests."""
+    """Read ToF independently of the frame processing and preview requests.
+
+    If the sensor fails or goes silent, it is closed and started again until the
+    preview stops; while it is down, `recent_frames()` is empty, so the live
+    decision falls back to the camera alone."""
 
     def __init__(self, bus):
         self.bus = bus
@@ -23,6 +31,7 @@ class ToFPreview:
         self.thread = Thread(target=self.read, daemon=True)
         self.frames = deque(maxlen=16)
         self.error = None
+        self.reconnects = 0
 
     def __enter__(self):
         self.thread.start()
@@ -33,17 +42,27 @@ class ToFPreview:
         self.thread.join()
 
     def read(self):
-        try:
-            with VL53L8CX(bus=self.bus) as sensor:
-                sensor.start()
-                while not self.stopped.is_set():
-                    frame = sensor.read_frame(timeout_ms=250)
-                    if frame is not None:
-                        with self.lock:
-                            self.frames.append(frame)
-        except (OSError, RuntimeError, ValueError) as exc:
-            with self.lock:
-                self.error = str(exc)
+        while not self.stopped.is_set():
+            try:
+                with VL53L8CX(bus=self.bus) as sensor:
+                    sensor.start()
+                    with self.lock:
+                        self.error = None
+                    last = time.monotonic_ns()
+                    while not self.stopped.is_set():
+                        frame = sensor.read_frame(timeout_ms=250)
+                        now = time.monotonic_ns()
+                        if frame is not None:
+                            last = now
+                            with self.lock:
+                                self.frames.append(frame)
+                        elif now - last > TOF_STALL_NS:
+                            raise RuntimeError("No ToF frame for 2 s")
+            except (OSError, RuntimeError, ValueError) as exc:
+                with self.lock:
+                    self.error = str(exc)
+                    self.reconnects += 1
+                self.stopped.wait(TOF_RECONNECT_DELAY_S)
 
     def frame_at(self, frame_ns):
         with self.lock:
@@ -71,7 +90,8 @@ class ToFPreview:
     def status(self):
         frame, error = self.snapshot()
         if error is not None:
-            return {"state": "error", "message": error}
+            message = f"{error} (reconnecting, attempt {self.reconnects})"
+            return {"state": "error", "message": message}
         if frame is None:
             return {"state": "waiting"}
         if time.monotonic_ns() - frame.timestamp_ns > 1_000_000_000:
