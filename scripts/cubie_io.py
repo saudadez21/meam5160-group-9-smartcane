@@ -13,7 +13,7 @@ FPS = 25
 PIXEL_FORMAT = "MJPG"
 
 
-def open_camera(camera):
+def open_camera(camera, *, native_mjpeg=False):
     if isinstance(camera, str) and camera.isdecimal():
         camera = int(camera)
     backend = {"win32": cv2.CAP_DSHOW, "linux": cv2.CAP_V4L2}.get(
@@ -28,8 +28,10 @@ def open_camera(camera):
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, IMAGE_SIZE[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, IMAGE_SIZE[1])
         cap.set(cv2.CAP_PROP_FPS, FPS)
+        if native_mjpeg and not cap.set(cv2.CAP_PROP_CONVERT_RGB, 0):
+            raise RuntimeError("The camera backend cannot return native MJPEG")
         if backend == cv2.CAP_V4L2:
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 4 if native_mjpeg else 1)
         width = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
         height = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
         fps = cap.get(cv2.CAP_PROP_FPS)

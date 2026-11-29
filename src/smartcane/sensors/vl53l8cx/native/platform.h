@@ -32,6 +32,7 @@ typedef struct
 	/* Example for most standard platform : I2C address of sensor */
     uint16_t address; /* ST 8-bit I2C address (normally 0x52) */
     int fd; /* Linux device descriptor */
+    int transfer_failed; /* Set when I2C_RDWR fails */
 
 } VL53L8CX_Platform;
 

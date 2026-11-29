@@ -13,9 +13,11 @@ from smartcane.geometry import quaternion_rotation
 from smartcane.sensors.bno085 import (
     ImuSample,
     decode_packet,
+    feature_packet,
     match_samples,
     rotation_report,
 )
+from smartcane.sensors.bno085_reports import decode_motion_report, motion_reports
 
 
 def roll_pitch_quaternion(roll, pitch):
@@ -86,6 +88,36 @@ class MountFitTest(unittest.TestCase):
 
 
 class ImuMatchTest(unittest.TestCase):
+    def test_recording_reads_multiple_motion_reports_and_retains_raw_ticks(self):
+        payload = (
+            b"\xfb"
+            + struct.pack("<i", 10)
+            + struct.pack("<4B3h", 0x01, 8, 3, 4, 256, -512, 0)
+            + b"\xfa"
+            + struct.pack("<i", 2)
+            + struct.pack("<4B4h", 0x08, 9, 3, 1, 0, 0, 0, 16384)
+            + struct.pack("<4B4hI", 0x15, 10, 3, 0, 1, 2, 3, 9, 0xFFFFFFFF)
+            + bytes([0x02, 0])
+        )
+        packet = decode_packet(struct.pack("<HBB", len(payload) + 4, 3, 7) + payload)
+        decoded = [
+            decode_motion_report(report, ref) for report, ref in motion_reports(packet)
+        ]
+        self.assertEqual([row["report_id"] for row in decoded], [0x01, 0x08, 0x15])
+        self.assertEqual(decoded[0]["values"], [1.0, -2.0, 0.0])
+        self.assertEqual(decoded[0]["reference_us"], -1000)
+        self.assertEqual(decoded[1]["reference_us"], -800)
+        self.assertEqual(decoded[2]["device_timestamp_raw"], 0xFFFFFFFF)
+        self.assertEqual(decoded[2]["temperature_raw"], 9)
+        quaternion, status = rotation_report(packet)
+        np.testing.assert_array_equal(quaternion, [1, 0, 0, 0])
+        self.assertEqual(status, 3)
+
+    def test_feature_packet_uses_requested_report_rate_and_control_sequence(self):
+        wire = feature_packet(0x15, 10_000, 9)
+        self.assertEqual(wire[:6], bytes([21, 0, 2, 9, 0xFD, 0x15]))
+        self.assertEqual(struct.unpack_from("<I", wire, 9)[0], 10_000)
+
     def test_decode_spidev_list(self):
         payload = bytes([0xFB, 0, 0, 0, 0, 0x08, 0, 3, 0])
         payload += struct.pack("<hhhh", 0, 0, 0, 16384)
