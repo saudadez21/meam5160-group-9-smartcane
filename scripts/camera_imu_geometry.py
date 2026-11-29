@@ -21,7 +21,7 @@ from smartcane.geometry import camera_tilt
 PAIR_DIR = IMAGE_DIR.parent / "camera_imu"
 INTRINSICS_PATH = OUTPUT_DIR / "camera_intrinsics.npz"
 EXTRINSICS_PATH = OUTPUT_DIR / "camera_imu.npz"
-TIP_DISTANCE_M = 0.795
+TIP_DISTANCE_M = 0.775
 MIN_PAIRS = 10
 MIN_DIVERSITY = 0.12
 MAX_BOARD_RMS_PX = 0.8

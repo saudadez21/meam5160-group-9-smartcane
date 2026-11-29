@@ -2,9 +2,9 @@
 
 ## Use the project dataset
 
-[Download the 35 camera-IMU calibration pairs](https://drive.google.com/file/d/1GcB_il24mP1QPCoYD_MCAdXm8UoRWeFw/view?usp=sharing).
+[Download the 35 example camera-IMU calibration pairs](https://drive.google.com/file/d/1GcB_il24mP1QPCoYD_MCAdXm8UoRWeFw/view?usp=sharing).
 
-Extract the ZIP so each pair lands under `calibration/camera_imu/pair_<timestamp>/`.
+These examples were captured with an earlier mounting configuration. Extract the ZIP so each pair lands under `calibration/camera_imu/pair_<timestamp>/`.
 
 ## Capture on the Cubie
 
@@ -35,8 +35,8 @@ The fitter reports angle and height residuals, including a leave-one-out check f
 
 A passing fit writes `results/calibration/camera_imu.npz` with `R_ic` (camera to IMU rotation), `tip_to_camera_imu_m` (vector from the tip to the camera optical center in IMU coordinates), and quality metrics. While the tip is on the floor, the dot product of that vector with the upward direction in IMU coordinates gives camera height. The file also records which intrinsics were used so mismatched calibration files can be detected.
 
-The result included in this repository was fitted for our assembled cane and the included camera intrinsics.
+The included result was fitted from 44 poses captured with the current mount and the included camera intrinsics.
 
-On our assembled cane, the straight-line distance from the tip's floor contact point to the camera's optical center is 79.5 cm. For a different cane or mount, measure that distance and set `TIP_DISTANCE_M` in [`scripts/camera_imu_geometry.py`](../../scripts/camera_imu_geometry.py) in meters. The fitter estimates the vector from the checkerboard heights and IMU orientations. It compares the fitted length with the measured distance and prints a warning if they differ by more than 4 cm.
+On our assembled cane, the straight-line distance from the tip's floor contact point to the camera's optical center is approximately 77.5 cm. For a different cane or mount, measure that distance and set `TIP_DISTANCE_M` in [`scripts/camera_imu_geometry.py`](../../scripts/camera_imu_geometry.py) in meters. The fitter estimates the vector from the checkerboard heights and IMU orientations. It compares the fitted length with the measured distance and prints a warning if they differ by more than 4 cm.
 
 Collect a fresh set of poses after changing the mount or camera intrinsics.
