@@ -10,6 +10,16 @@ Use the [dataset recording guide](docs/recording.md) to collect camera, IMU, and
 
 See the [VL53L8CX ranging guide](docs/vl53l8cx.md) to build the ToF driver, read distance frames, and enable the live panel with `--tof`.
 
+中文操作指南（启动、输出、ToF 规则、故障排除）：[docs/guide-zh.md](docs/guide-zh.md).
+
+## ToF hazard veto
+
+With `--tof`, the live runners also use the ToF in the decision. Each ToF zone is put in ground coordinates with the IMU pose at the ToF frame's own time, then classified as floor, step (0.10–0.30 m), obstacle (≥ 0.30 m) or drop-off, using the PDR thresholds in `src/smartcane/vision/tof_hazards.py`. A lane is vetoed when at least 2 zones of one hazard fall in it 0.2–1.5 m ahead, in at least 2 ToF frames within 0.3 s of the camera frame. A drop-off in the center lane always means `stop`. When no ToF frame is usable (for example while the sensor reconnects after a dropout), the camera decides alone. The log adds `tof_frames`, `tof_left`, `tof_center` and `tof_right`.
+
+## Serial decision output
+
+Add `--serial DEVICE` (and optionally `--baud`, default 115200) to either live runner to send one ASCII line per frame, 8N1 with `\r\n` endings, such as `00214,stop,L0.13,C0.84,R0.55,ToF clear/obstacle 0.46 m/clear`. Lines are dropped rather than blocking when nothing reads the port. Try it with `--serial /dev/tty` to see the lines in the current terminal; a USB serial adapter appears as `/dev/ttyUSB0`, and the user needs to be in the `dialout` group.
+
 ## Live CPU segmentation and BEV
 
 On the Cubie, run from the repository root:

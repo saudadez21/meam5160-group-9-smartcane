@@ -15,6 +15,7 @@ from calibration_web import preview_server
 from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH, load_intrinsics
 from cubie_io import DEVICE, CameraFrames, add_imu_args, imu_stream
 from live_preview import LivePreview, ToFPreview
+from serial_output import SerialOutput, decision_line
 
 from smartcane.vision.bev import (
     GRID_CELL_M,
@@ -231,6 +232,12 @@ def main(backend):
     )
     parser.add_argument("--tof-bus", default="/dev/i2c-7", help="ToF I2C device")
     parser.add_argument("--log", type=Path, help="write metrics to this new CSV file")
+    parser.add_argument(
+        "--serial",
+        metavar="DEVICE",
+        help="also send each decision as a text line to this serial port",
+    )
+    parser.add_argument("--baud", type=int, default=115200, help="serial baud rate")
     add_imu_args(parser)
     args = parser.parse_args()
     if sys.platform != "linux":
@@ -262,6 +269,11 @@ def main(backend):
             writer = None
             viewer = None
             tof = stack.enter_context(ToFPreview(args.tof_bus)) if args.tof else None
+            serial = (
+                stack.enter_context(SerialOutput(args.serial, args.baud))
+                if args.serial
+                else None
+            )
             if args.view is not None:
                 viewer = LivePreview(tof)
                 page = Path(__file__).with_name("live_bev.html").read_bytes()
@@ -304,6 +316,8 @@ def main(backend):
                         count, np.hstack((overlay(resized, labels), bev)), row
                     )
                 print_frame(count, row)
+                if serial is not None:
+                    serial.send(decision_line(count, row))
                 count += 1
     except KeyboardInterrupt:
         pass
