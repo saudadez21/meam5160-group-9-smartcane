@@ -27,11 +27,31 @@ from smartcane.vision.bev import (
 from smartcane.vision.segmentation_common import COLORS, MODEL_SIZE, overlay
 from smartcane.vision.segmentation_cpu import CpuSegmenter
 from smartcane.vision.segmentation_npu import NpuSegmenter
+from smartcane.vision.tof_hazards import (
+    LANES,
+    classify_points,
+    fused_decision,
+    hazards_near,
+)
+from smartcane.vision.tof_projection import tof_ground_points
+
+# BGR colors for ToF points on the BEV panel.
+TOF_COLORS = {
+    "floor": (170, 170, 170),
+    "unsure": (90, 90, 90),
+    "step": (0, 165, 255),
+    "obstacle": (0, 0, 255),
+    "drop": (255, 120, 0),
+}
 
 MODEL_PATH = Path(__file__).resolve().parents[1] / "models/cane_ppliteseg_640x352.onnx"
 
 
-def process_frame(frame_ns, raw, imu, mount, segmenter, grid, threshold):
+def process_frame(
+    frame_ns, raw, imu, mount, segmenter, grid, threshold, tof=None, extras=None
+):
+    """Segment one frame, score the lanes and decide. With tof, ToF hazards can veto
+    lanes; extras (a dict) receives the ToF ground points for drawing."""
     row = {
         "frame_host_ns": frame_ns,
         "imu_nearest_ms": None,
@@ -45,6 +65,10 @@ def process_frame(frame_ns, raw, imu, mount, segmenter, grid, threshold):
         "right": None,
         "decision": "unknown",
         "pose_status": "matched",
+        "tof_frames": None,
+        "tof_left": None,
+        "tof_center": None,
+        "tof_right": None,
     }
     lookup = None
     try:
@@ -67,14 +91,43 @@ def process_frame(frame_ns, raw, imu, mount, segmenter, grid, threshold):
     started = time.monotonic_ns()
     resized, labels = segmenter.predict(raw)
     row["infer_ms"] = round((time.monotonic_ns() - started) / 1e6, 1)
+    hazards = None
+    if tof is not None:
+        frames = tof.recent_frames()
+        hazards, row["tof_frames"] = hazards_near(frames, frame_ns, imu, mount)
+        if hazards is not None:
+            for (name, _, _), hazard in zip(LANES, hazards, strict=True):
+                row[f"tof_{name}"] = hazard.label()
+        if extras is not None and lookup is not None and frames:
+            nearest = min(frames, key=lambda f: abs(f.timestamp_ns - frame_ns))
+            points, tentative = tof_ground_points(nearest, pose)
+            extras["tof_points"] = points[~np.asarray(tentative, dtype=bool)]
     if lookup is not None:
         scores = grid.lane_scores(lookup.sample(labels, UNKNOWN))
         row["left"], row["center"], row["right"] = [
             round(score, 3) if score is not None else None for score in scores
         ]
-        row["decision"] = lane_decision(scores, threshold)
+        row["decision"] = (
+            fused_decision(scores, threshold, hazards)
+            if tof is not None
+            else lane_decision(scores, threshold)
+        )
     row["frame_age_ms"] = round((time.monotonic_ns() - frame_ns) / 1e6, 1)
     return row, resized, labels, lookup
+
+
+def draw_tof(panel, grid, points):
+    """Mark ToF zone centers on the BEV panel, colored by floor/step/obstacle/drop."""
+    height, width = panel.shape[:2]
+    sx = width / (grid.x[-1] - grid.x[0] + GRID_CELL_M)
+    sy = height / grid.shape[0] / GRID_CELL_M
+    for (x, y, _), kind in zip(points, classify_points(points), strict=True):
+        col = round((x - grid.x[0] + GRID_CELL_M / 2) * sx)
+        row = round((GRID_FAR_M - y) * sy)
+        if 0 <= col < width and 0 <= row < height:
+            cv2.circle(panel, (col, row), 4, (0, 0, 0), -1)
+            cv2.circle(panel, (col, row), 3, TOF_COLORS[kind], -1)
+    return panel
 
 
 def bev_panel(grid, lookup, resized, labels, real_image):
@@ -117,10 +170,19 @@ def print_frame(number, row):
         f"{row[key]:.2f}" if row[key] is not None else "-"
         for key in ("left", "center", "right")
     )
+    tof = ""
+    if row.get("tof_frames") is not None:
+        tof = (
+            " | ToF none"
+            if row["tof_center"] is None
+            else " | ToF "
+            + " / ".join(row[f"tof_{name}"] for name, _, _ in LANES)
+            + f" ({row['tof_frames']} fr)"
+        )
     print(
         f"{line} | IMU {row['imu_nearest_ms']:.1f} ms | "
         f"pitch {row['pitch_deg']:+.1f} deg roll {row['roll_deg']:+.1f} deg "
-        f"h {row['height_m']:.2f} m | L/C/R {scores} | {row['decision']}",
+        f"h {row['height_m']:.2f} m | L/C/R {scores}{tof} | {row['decision']}",
         flush=True,
     )
 
@@ -162,7 +224,11 @@ def main(backend):
         action="store_true",
         help="display projected RGB for checking floor marks",
     )
-    parser.add_argument("--tof", action="store_true", help="show the ToF grid")
+    parser.add_argument(
+        "--tof",
+        action="store_true",
+        help="read the ToF: obstacles, steps and drop-offs veto lanes (and are shown)",
+    )
     parser.add_argument("--tof-bus", default="/dev/i2c-7", help="ToF I2C device")
     parser.add_argument("--log", type=Path, help="write metrics to this new CSV file")
     add_imu_args(parser)
@@ -177,8 +243,6 @@ def main(backend):
         parser.error("--threshold must be greater than 0 and at most 1")
     if args.view is not None and not 0 <= args.view <= 65535:
         parser.error("--view must be a port between 0 and 65535")
-    if args.tof and args.view is None:
-        parser.error("--tof requires --view")
     try:
         intrinsics = load_intrinsics(args.intrinsics)
         mount = MountCalibration.load(args.mount, intrinsics.digest)
@@ -197,10 +261,8 @@ def main(backend):
             )
             writer = None
             viewer = None
+            tof = stack.enter_context(ToFPreview(args.tof_bus)) if args.tof else None
             if args.view is not None:
-                tof = (
-                    stack.enter_context(ToFPreview(args.tof_bus)) if args.tof else None
-                )
                 viewer = LivePreview(tof)
                 page = Path(__file__).with_name("live_bev.html").read_bytes()
                 stack.enter_context(
@@ -216,8 +278,17 @@ def main(backend):
             start, frame_ns, count = time.monotonic(), -1, 0
             while not args.seconds or time.monotonic() - start < args.seconds:
                 frame_ns, raw = camera.latest(after_ns=frame_ns)
+                extras = {}
                 row, resized, labels, lookup = process_frame(
-                    frame_ns, raw, imu, mount, segmenter, grid, args.threshold
+                    frame_ns,
+                    raw,
+                    imu,
+                    mount,
+                    segmenter,
+                    grid,
+                    args.threshold,
+                    tof=tof,
+                    extras=extras,
                 )
                 if stream is not None:
                     if writer is None:
@@ -227,6 +298,8 @@ def main(backend):
                     stream.flush()
                 if viewer is not None:
                     bev = bev_panel(grid, lookup, resized, labels, args.bev_image)
+                    if "tof_points" in extras:
+                        bev = draw_tof(bev, grid, extras["tof_points"])
                     viewer.publish(
                         count, np.hstack((overlay(resized, labels), bev)), row
                     )

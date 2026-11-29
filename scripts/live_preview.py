@@ -58,6 +58,11 @@ class ToFPreview:
             return None
         return frame
 
+    def recent_frames(self):
+        """A copy of the buffered frames (about 1.6 s at 10 Hz), oldest first."""
+        with self.lock:
+            return [] if self.error is not None else list(self.frames)
+
     def snapshot(self):
         with self.lock:
             frame = self.frames[-1] if self.frames else None
