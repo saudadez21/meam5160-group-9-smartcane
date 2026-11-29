@@ -70,11 +70,14 @@ Place the cane tip on a flat floor and aim the sensors toward the floor.
 Run from the repository root and open the printed URL.
 
 ```sh
-uv run --locked --extra imu python scripts/preview_tof_ground.py --port 8080
+uv run --locked --extra imu python scripts/preview_tof_ground.py --camera /dev/video0 --port 8080
 ```
 
-The preview uses ToF and IMU readings with the saved camera-IMU mount
-calibration. It uses the same metric bounds as the live BEV. The height range
+The preview shows the camera image on the left and the ToF ground grid on
+the right. Both panels refresh together at the rate set by `--preview-fps`
+(1 FPS by default).
+The ground grid uses ToF and IMU readings with the saved camera-IMU mount
+calibration and the same metric bounds as the live BEV. The height range
 includes reliable returns inside the grid. The floor band defaults to 5 cm
 above and below the reference plane and can be adjusted with
 `--ground-band-cm`.
@@ -82,3 +85,29 @@ above and below the reference plane and can be adjusted with
 Start with a flat floor to check the height range. Keep the cane tip in the
 same place while adding and removing an object. For a drop test, use a
 known lower surface and compare its measured height with the floor baseline.
+
+## Local recording and GIF
+
+Close the live preview before recording. From the repository root on the
+Cubie, record a short session into a new directory under `temp/`.
+
+```sh
+uv run --locked --extra imu python scripts/tof_ground_recording.py \
+  record temp/tof-demo --seconds 20 --fps 3
+```
+
+The recorder saves a camera JPEG, the nearest ToF grid within 150 ms, and
+the IMU orientation interpolated at the ToF frame time. Each complete
+sample is saved as it is captured. The session includes the mount
+parameters used for the recording. To keep recording if SSH drops, run
+the command with `nohup` and redirect its output to a file under `temp/`.
+
+After recording, render the GIF from the saved data. This step also works
+on another computer with the repository and the session directory.
+
+```sh
+uv run --locked python scripts/tof_ground_recording.py render temp/tof-demo
+```
+
+Open `temp/tof-demo/preview.gif` to see the camera image on the left and
+the ToF ground projection on the right.

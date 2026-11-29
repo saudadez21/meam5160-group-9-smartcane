@@ -4,13 +4,15 @@
 import argparse
 import math
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 import cv2
 import numpy as np
+from calibration_common import IMAGE_SIZE
 from calibration_web import add_web_args, preview_server, validate_web_args
 from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH, load_intrinsics
-from cubie_io import add_imu_args, imu_stream
+from cubie_io import CameraFrames, add_imu_args, imu_stream
 from live_preview import LivePreview, ToFPreview
 
 from smartcane.vision.bev import GRID_FAR_M, GRID_NEAR_M, GRID_WIDTH_M, MountCalibration
@@ -20,6 +22,10 @@ PIXELS_PER_M = 200
 GRID_SIZE = (
     round(GRID_WIDTH_M * PIXELS_PER_M),
     round((GRID_FAR_M - GRID_NEAR_M) * PIXELS_PER_M),
+)
+CAMERA_PANEL_SIZE = (
+    round(IMAGE_SIZE[0] * GRID_SIZE[1] / IMAGE_SIZE[1]),
+    GRID_SIZE[1],
 )
 GROUND = (174, 207, 97)
 ABOVE = (109, 137, 255)
@@ -88,13 +94,19 @@ def render_ground_points(image, points, tentative, band_m):
     }
 
 
-def ground_frame(frame, imu, mount, band_m, image):
-    orientation = imu.orientation_at(frame.timestamp_ns)
-    pose = mount.ground_pose(orientation.quaternion)
+def render_ground_frame(frame, quaternion, mount, band_m, image):
+    pose = mount.ground_pose(quaternion)
     if pose.pitch_deg <= 0:
         raise ValueError("Point the sensors toward the floor.")
     points, tentative = tof_ground_points(frame, pose)
-    state = render_ground_points(image, points, tentative, band_m)
+    return pose, render_ground_points(image, points, tentative, band_m)
+
+
+def ground_frame(frame, imu, mount, band_m, image):
+    orientation = imu.orientation_at(frame.timestamp_ns)
+    pose, state = render_ground_frame(
+        frame, orientation.quaternion, mount, band_m, image
+    )
     return dict(
         state,
         pitch_deg=pose.pitch_deg,
@@ -106,7 +118,7 @@ def ground_frame(frame, imu, mount, band_m, image):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    add_web_args(parser, camera=False)
+    add_web_args(parser)
     add_imu_args(parser)
     parser.add_argument("--intrinsics", type=Path, default=INTRINSICS_PATH)
     parser.add_argument("--mount", type=Path, default=EXTRINSICS_PATH)
@@ -123,7 +135,17 @@ def main():
         mount = MountCalibration.load(args.mount, intrinsics.digest)
         page = Path(__file__).with_name("tof_ground_preview.html").read_bytes()
         background = grid_background()
-        with imu_stream(args) as imu, ToFPreview(args.tof_bus) as tof:
+        empty_camera = np.full((*CAMERA_PANEL_SIZE[::-1], 3), (29, 24, 19), np.uint8)
+        with (
+            imu_stream(args) as imu,
+            ToFPreview(args.tof_bus) as tof,
+            ExitStack() as devices,
+        ):
+            camera, camera_message = None, ""
+            try:
+                camera = devices.enter_context(CameraFrames(args.camera))
+            except (OSError, RuntimeError, cv2.error) as exc:
+                camera_message = str(exc)
             viewer = LivePreview()
             with preview_server(
                 viewer, args.host, args.port, page, interval, allow_save=False
@@ -131,6 +153,17 @@ def main():
                 sequence = 0
                 while True:
                     started = time.monotonic()
+                    camera_image = empty_camera
+                    if camera is not None:
+                        try:
+                            _, raw = camera.latest(timeout=0)
+                        except RuntimeError as exc:
+                            camera_message = str(exc)
+                        else:
+                            camera_image = cv2.resize(
+                                raw, CAMERA_PANEL_SIZE, interpolation=cv2.INTER_AREA
+                            )
+                            camera_message = ""
                     image = background.copy()
                     frame, error = tof.snapshot()
                     if error is not None:
@@ -145,7 +178,13 @@ def main():
                         except ValueError as exc:
                             state = {"message": str(exc)}
                     viewer.publish(
-                        sequence, image, dict(state, band_cm=args.ground_band_cm)
+                        sequence,
+                        np.hstack((camera_image, image)),
+                        dict(
+                            state,
+                            band_cm=args.ground_band_cm,
+                            camera_message=camera_message,
+                        ),
                     )
                     sequence += 1
                     time.sleep(max(0, interval - (time.monotonic() - started)))

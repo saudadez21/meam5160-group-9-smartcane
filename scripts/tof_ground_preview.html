@@ -8,11 +8,13 @@
 <style>
   :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #11171d; color: #edf1f5; }
   body { margin: 0; }
-  main { max-width: 460px; margin: auto; padding: clamp(12px, 4vw, 28px); }
+  main { max-width: 1182px; margin: auto; padding: clamp(12px, 4vw, 28px); }
   h1 { margin: 0 0 4px; font-size: clamp(22px, 4vw, 30px); }
   p { margin: 8px 0; }
   .muted { color: #b8c3ce; font-size: 14px; }
-  .image { aspect-ratio: 400 / 440; background: #1d1813; border-radius: 8px; overflow: hidden; }
+  .panel-labels { display: grid; grid-template-columns: 782fr 400fr; margin: 12px 0 6px; }
+  .panel-labels span { padding-left: 8px; }
+  .image { aspect-ratio: 1182 / 440; background: #1d1813; border-radius: 8px; overflow: hidden; }
   img { display: block; width: 100%; }
   .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; }
   .ground { color: #61cfae; }
@@ -25,7 +27,9 @@
 <main>
   <h1>ToF ground projection</h1>
   <p class="muted">Cane tip on the floor. Forward is up.</p>
-  <div class="image"><img id="preview" alt="Bird's-eye view of ToF measurements"></div>
+  <div class="panel-labels muted"><span>Camera</span><span>ToF ground view</span></div>
+  <div class="image"><img id="preview" alt="Camera image on the left and ToF ground view on the right"></div>
+  <p id="camera-status" class="muted" role="status" hidden></p>
   <p id="status" role="status">Waiting for the first frame...</p>
   <p id="metrics" class="muted"></p>
   <div class="legend muted">
@@ -35,6 +39,7 @@
 </main>
 <script>
   const preview = document.getElementById('preview');
+  const cameraStatus = document.getElementById('camera-status');
   const status = document.getElementById('status');
   const metrics = document.getElementById('metrics');
   let sequence = null;
@@ -50,6 +55,8 @@
         preview.src = `preview/${state.sequence}`;
         sequence = state.sequence;
       }
+      cameraStatus.textContent = state.camera_message || '';
+      cameraStatus.hidden = !state.camera_message;
       if (state.message || state.sequence === null) {
         status.textContent = state.message || 'Waiting for the first frame...';
         metrics.textContent = '';
@@ -62,6 +69,7 @@
       }
     } catch {
       sequence = null;
+      cameraStatus.hidden = true;
       status.textContent = 'Preview interrupted. Reconnecting...';
       metrics.textContent = '';
     }

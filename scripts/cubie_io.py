@@ -92,14 +92,14 @@ class CameraFrames:
                 self.failure = exc
                 self.changed.notify_all()
 
-    def latest(self, after_ns=-1):
+    def latest(self, after_ns=-1, *, timeout=3):
         with self.changed:
             self.changed.wait_for(
                 lambda: (
                     self.failure
                     or (self.frame is not None and self.frame[0] > after_ns)
                 ),
-                timeout=3,
+                timeout=timeout,
             )
             if self.failure:
                 raise RuntimeError(f"Camera: {self.failure}") from self.failure
