@@ -16,6 +16,23 @@ See the [VL53L8CX ranging guide](docs/vl53l8cx.md) to build the ToF driver, read
 
 With `--tof`, the live runners also use the ToF in the decision. Each ToF zone is put in ground coordinates with the IMU pose at the ToF frame's own time, then classified as floor, step (0.10–0.30 m), obstacle (≥ 0.30 m) or drop-off, using the PDR thresholds in `src/smartcane/vision/tof_hazards.py`. A lane is vetoed when at least 2 zones of one hazard fall in it 0.2–1.5 m ahead, in at least 2 ToF frames within 0.3 s of the camera frame. A drop-off in the center lane always means `stop`. When no ToF frame is usable (for example while the sensor reconnects after a dropout), the camera decides alone. The log adds `tof_frames`, `tof_left`, `tof_center` and `tof_right`.
 
+## Waypoint policy
+
+Add `--policy waypoint` to either live runner to evaluate five camera-relative paths
+up to 2 m long, including straight and two turns on each side. The planner samples
+a 0.56 m wide corridor along each path in the projected segmentation. A path needs
+at least 0.8 m of continuous observed walkable ground. The search can skip the
+initial blind area before 0.95 m. Obstacles and road pixels block the path, and a
+gap in coverage ends the observed segment. Paths within 0.10 m of the longest
+qualifying path favor a gentler turn. With `--tof`, a confirmed hazard limits paths
+crossing its lane at that distance. A confirmed center drop-off forces `stop`.
+With no qualifying path, the result is `stop` if every path was blocked and
+`unknown` if coverage was insufficient.
+
+The default `--policy lanes` uses `--threshold`. With waypoint mode and `--log`,
+`waypoint_index` identifies the selected path from left to right (0 through 4) and
+`waypoint_clear_m` reports its observed walkable length.
+
 ## Serial decision output
 
 Add `--serial DEVICE` (and optionally `--baud`, default 115200) to either live runner to send one ASCII line per frame, 8N1 with `\r\n` endings, such as `00214,stop,L0.13,C0.84,R0.55,ToF clear/obstacle 0.46 m/clear`. Lines are dropped rather than blocking when nothing reads the port. Try it with `--serial /dev/tty` to see the lines in the current terminal; a USB serial adapter appears as `/dev/ttyUSB0`, and the user needs to be in the `dialout` group.
