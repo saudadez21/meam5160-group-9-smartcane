@@ -77,7 +77,7 @@
       disconnected: 'ToF preview interrupted.',
       error: `ToF unavailable. ${sample.message}`,
     };
-    tofStatus.textContent = ready ? 'Millimeters  |  ? Tentative  |  -- Unknown' : messages[sample.state];
+    tofStatus.textContent = ready ? `${sample.valid_zones}/64 reliable  |  Millimeters  |  ? Tentative  |  -- Unknown` : messages[sample.state];
     tofCells.forEach((cell, index) => {
       const row = Math.floor(index / 8);
       const column = index % 8;
@@ -105,10 +105,13 @@
         imageURL = nextURL;
         sequence = state.sequence;
         status.textContent = state.pose_status === 'matched' ? state.decision : `BEV unknown: ${state.pose_status}`;
+        const fusion = state.tof_frames == null ? '' :
+          ` | Camera only ${state.camera_decision} | ToF L/C/R ${state.tof_left ?? 'unknown'} / ` +
+          `${state.tof_center ?? 'unknown'} / ${state.tof_right ?? 'unknown'}`;
         metrics.textContent = `Pitch ${value(state.pitch_deg, 1)} deg | roll ${value(state.roll_deg, 1)} deg | ` +
           `height ${value(state.height_m, 2)} m | IMU match ${value(state.imu_nearest_ms, 1)} ms | ` +
           `inference ${value(state.infer_ms, 0)} ms | L/C/R ${value(state.left, 2)} / ` +
-          `${value(state.center, 2)} / ${value(state.right, 2)}`;
+          `${value(state.center, 2)} / ${value(state.right, 2)}` + fusion;
       }
     } catch {
       sequence = null;

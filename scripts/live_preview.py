@@ -96,10 +96,12 @@ class ToFPreview:
             return {"state": "waiting"}
         if time.monotonic_ns() - frame.timestamp_ns > 1_000_000_000:
             return {"state": "stale"}
+        valid = frame.valid_mask
         tentative = frame.tentative_mask
-        distances = np.where(frame.valid_mask | tentative, frame.distance_mm, None)
+        distances = np.where(valid | tentative, frame.distance_mm, None)
         return {
             "state": "ready",
+            "valid_zones": int(np.count_nonzero(valid)),
             "distances_mm": camera_order(distances).tolist(),
             "tentative": camera_order(tentative).tolist(),
         }

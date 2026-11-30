@@ -25,7 +25,8 @@ from smartcane.vision.tof_projection import (
     camera_order,
 )
 
-CLEAR = LaneHazard()
+NO_EVIDENCE = LaneHazard()
+FLOOR = LaneHazard(floor_observed=True)
 
 
 def wall_frame(distance_mm, timestamp_ns=0, status=5):
@@ -72,13 +73,17 @@ class ClassifyTest(unittest.TestCase):
 class LaneTest(unittest.TestCase):
     def test_two_zones_make_a_hazard_one_does_not(self):
         one = np.array([[0.0, 0.8, 0.5], [0.0, 1.0, 0.0]])
-        self.assertEqual(lane_hazards(one)[1], CLEAR)
+        self.assertEqual(lane_hazards(one)[1], NO_EVIDENCE)
         two = np.array([[0.0, 0.8, 0.5], [0.1, 0.9, 0.6], [0.5, 1.0, 0.0]])
         hazards = lane_hazards(two)
         self.assertEqual(hazards[1].kind, "obstacle")
         self.assertAlmostEqual(hazards[1].distance_m, 0.8)
-        self.assertEqual(hazards[0], CLEAR)
-        self.assertEqual(hazards[2], CLEAR)
+        self.assertEqual(hazards[0], NO_EVIDENCE)
+        self.assertEqual(hazards[2], NO_EVIDENCE)
+
+    def test_floor_evidence_is_local_to_its_lane(self):
+        points = np.array([[-0.50, 0.8, 0.0], [-0.40, 0.9, 0.0], [0.0, 1.0, 0.0]])
+        self.assertEqual(lane_hazards(points), [FLOOR, NO_EVIDENCE, NO_EVIDENCE])
 
     def test_worst_kind_wins_and_tentative_zones_are_ignored(self):
         points = np.array(
@@ -92,28 +97,36 @@ class LaneTest(unittest.TestCase):
         points = np.array(
             [[0, 2.0, 0.5], [0, 2.1, 0.5], [1.2, 0.8, 0.5], [1.3, 0.9, 0.5]]
         )
-        self.assertEqual(lane_hazards(points), [CLEAR, CLEAR, CLEAR])
+        self.assertEqual(lane_hazards(points), [NO_EVIDENCE] * 3)
 
 
 class ConfirmTest(unittest.TestCase):
     def test_needs_two_frames_when_two_are_available(self):
-        hit = [CLEAR, LaneHazard("obstacle", 0.9, 3), CLEAR]
-        self.assertEqual(confirm([hit, [CLEAR] * 3])[1], CLEAR)
-        both = confirm([hit, [CLEAR, LaneHazard("obstacle", 0.8, 2), CLEAR]])
+        hit = [NO_EVIDENCE, LaneHazard("obstacle", 0.9, 3), NO_EVIDENCE]
+        self.assertEqual(confirm([hit, [NO_EVIDENCE] * 3])[1], NO_EVIDENCE)
+        near = [NO_EVIDENCE, LaneHazard("obstacle", 0.8, 2), NO_EVIDENCE]
+        both = confirm([hit, near])
         self.assertEqual(both[1].kind, "obstacle")
         self.assertAlmostEqual(both[1].distance_m, 0.8)
 
-    def test_single_frame_counts_on_its_own(self):
-        hit = [LaneHazard("step", 0.7, 2), CLEAR, CLEAR]
-        self.assertEqual(confirm([hit])[0].kind, "step")
+    def test_single_frame_evidence_is_unconfirmed(self):
+        hit = [LaneHazard("step", 0.7, 2), FLOOR, NO_EVIDENCE]
+        self.assertEqual(confirm([hit]), [NO_EVIDENCE] * 3)
         self.assertIsNone(confirm([]))
+
+    def test_confirmed_floor_and_empty_lanes_are_distinct(self):
+        frame = [NO_EVIDENCE, FLOOR, NO_EVIDENCE]
+        lanes = confirm([frame, frame])
+        self.assertEqual(
+            [lane.label() for lane in lanes], ["unknown", "floor", "unknown"]
+        )
 
 
 class DecisionTest(unittest.TestCase):
     def test_tof_vetoes_a_walkable_center(self):
         scores = [0.9, 0.9, 0.6]
-        blocked = [CLEAR, LaneHazard("obstacle", 0.8, 4), CLEAR]
-        self.assertEqual(fused_decision(scores, 0.5, [CLEAR] * 3), "go straight")
+        blocked = [NO_EVIDENCE, LaneHazard("obstacle", 0.8, 4), NO_EVIDENCE]
+        self.assertEqual(fused_decision(scores, 0.5, [FLOOR] * 3), "go straight")
         self.assertEqual(fused_decision(scores, 0.5, blocked), "go left")
         blocked[0] = LaneHazard("step", 0.6, 2)
         self.assertEqual(fused_decision(scores, 0.5, blocked), "go right")
@@ -121,8 +134,9 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(fused_decision(scores, 0.5, blocked), "stop")
 
     def test_drop_ahead_always_stops(self):
-        drop = [CLEAR, LaneHazard("drop", 0.7, 3), CLEAR]
+        drop = [NO_EVIDENCE, LaneHazard("drop", 0.7, 3), NO_EVIDENCE]
         self.assertEqual(fused_decision([1.0, 1.0, 1.0], 0.5, drop), "stop")
+        self.assertEqual(fused_decision([None, 1.0, 1.0], 0.5, drop), "stop")
 
     def test_without_tof_it_matches_the_camera_decision(self):
         for scores in (
@@ -197,11 +211,12 @@ class LiveFusionTest(unittest.TestCase):
 
     def test_wall_ahead_turns_go_straight_into_stop(self):
         tof = Mock()
-        # The camera looks 35 deg down; a wall 0.9 m along its axis fills the ToF.
-        tof.recent_frames.return_value = [wall_frame(900, 0), wall_frame(900, 50)]
+        # The camera looks 35 deg down; a wall 0.8 m along its axis fills the ToF.
+        tof.recent_frames.return_value = [wall_frame(800, 0), wall_frame(800, 50)]
         row, extras = self.run_frame(tof)
         self.assertEqual(row["tof_frames"], 2)
-        self.assertNotEqual(row["tof_center"], "clear")
+        self.assertTrue(row["tof_center"].startswith("obstacle"))
+        self.assertEqual(row["camera_decision"], "go straight")
         self.assertEqual(row["decision"], "stop")
         self.assertEqual(extras["tof_points"].shape[1], 3)
 
@@ -228,7 +243,7 @@ class LiveFusionTest(unittest.TestCase):
         row, extras = self.run_frame(tof)
         self.assertEqual(row["tof_frames"], 2)
         self.assertEqual(
-            [row["tof_left"], row["tof_center"], row["tof_right"]], ["clear"] * 3
+            [row["tof_left"], row["tof_center"], row["tof_right"]], ["floor"] * 3
         )
         self.assertEqual(row["decision"], "go straight")
         heights = extras["tof_points"][:, 2]
@@ -241,6 +256,33 @@ class LiveFusionTest(unittest.TestCase):
         self.assertEqual(row["tof_frames"], 0)
         self.assertIsNone(row["tof_center"])
         self.assertEqual(row["decision"], "go straight")  # no ToF data: camera only
+
+    def test_frames_with_only_tentative_returns_leave_lanes_unknown(self):
+        tof = Mock()
+        tof.recent_frames.return_value = [
+            wall_frame(800, 0, status=9),
+            wall_frame(800, 50, status=6),
+        ]
+        row, extras = self.run_frame(tof)
+        self.assertEqual(row["tof_frames"], 2)
+        self.assertEqual(
+            [row["tof_left"], row["tof_center"], row["tof_right"]], ["unknown"] * 3
+        )
+        self.assertEqual(row["decision"], row["camera_decision"])
+        self.assertEqual(len(extras["tof_points"]), 0)
+
+    def test_overlay_uses_fresh_tof_and_its_own_pose(self):
+        tof = Mock()
+        tof.recent_frames.return_value = [wall_frame(900, 250_000_000)]
+        _, extras = self.run_frame(tof)
+        self.assertNotIn("tof_points", extras)
+
+        self.imu.reset_mock()
+        tof.recent_frames.return_value = [wall_frame(900, 100_000_000)]
+        row, extras = self.run_frame(tof)
+        self.assertIn("tof_points", extras)
+        self.assertEqual(row["tof_center"], "unknown")
+        self.assertEqual(self.imu.orientation_at.call_args.args, (100_000_000,))
 
     def test_no_tof_argument_keeps_the_old_row(self):
         row, extras = self.run_frame(None)

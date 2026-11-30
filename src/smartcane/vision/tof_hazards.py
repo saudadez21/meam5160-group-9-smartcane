@@ -9,9 +9,9 @@ at the ToF frame's own timestamp, then classified with the PDR thresholds:
     step       0.10 <= z < 0.30, above floor  (curb, stair up)
     obstacle   z >= 0.30
 
-A lane has a hazard when at least MIN_ZONES zones of one kind fall inside it within
-HAZARD_RANGE_M ahead. Across the ToF frames around one camera frame, a hazard counts
-only if at least MIN_FRAMES frames report it (one noisy frame does not stop the user).
+A lane gets evidence from at least MIN_ZONES reliable zones of the same kind
+within HAZARD_RANGE_M. A floor or hazard observation is confirmed after at
+least MIN_FRAMES frames report it. Lanes without confirmed evidence are unknown.
 """
 
 from dataclasses import dataclass
@@ -35,10 +35,11 @@ class LaneHazard:
     kind: str | None = None
     distance_m: float | None = None
     zones: int = 0
+    floor_observed: bool = False
 
     def label(self):
         if self.kind is None:
-            return "clear"
+            return "floor" if self.floor_observed else "unknown"
         return f"{self.kind} {self.distance_m:.2f} m"
 
 
@@ -56,7 +57,7 @@ def classify_points(points):
 
 
 def lane_hazards(points, reliable=None):
-    """Worst hazard per lane from one ToF frame's ground points."""
+    """Find floor or the strongest hazard in each lane for one ToF frame."""
     points = np.asarray(points, dtype=float).reshape(-1, 3)
     if reliable is None:
         reliable = np.ones(len(points), dtype=bool)
@@ -65,7 +66,9 @@ def lane_hazards(points, reliable=None):
     result = []
     for _, left, right in LANES:
         inside = reliable & ahead & (points[:, 0] >= left) & (points[:, 0] < right)
-        worst = LaneHazard()
+        worst = LaneHazard(
+            floor_observed=np.count_nonzero(inside & (kinds == "floor")) >= MIN_ZONES
+        )
         for kind in sorted(SEVERITY, key=SEVERITY.get, reverse=True):
             hit = inside & (kinds == kind)
             if hit.sum() >= MIN_ZONES:
@@ -82,17 +85,18 @@ def frame_hazards(frame, pose):
 
 
 def confirm(per_frame):
-    """Keep a lane hazard only if MIN_FRAMES frames (or the only frame) agree on it."""
+    """Confirm evidence only when MIN_FRAMES frames agree."""
     if not per_frame:
         return None
-    need = min(MIN_FRAMES, len(per_frame))
     confirmed = []
     for lane in range(len(LANES)):
-        seen = [frame[lane] for frame in per_frame if frame[lane].kind is not None]
-        best = LaneHazard()
+        seen = [frame[lane] for frame in per_frame]
+        best = LaneHazard(
+            floor_observed=sum(sample.floor_observed for sample in seen) >= MIN_FRAMES
+        )
         for kind in sorted(SEVERITY, key=SEVERITY.get, reverse=True):
             same = [h for h in seen if h.kind == kind]
-            if len(same) >= need:
+            if len(same) >= MIN_FRAMES:
                 best = LaneHazard(
                     kind, min(h.distance_m for h in same), max(h.zones for h in same)
                 )
@@ -102,8 +106,10 @@ def confirm(per_frame):
 
 
 def hazards_near(tof_frames, frame_ns, imu, mount):
-    """Confirmed lane hazards from the ToF frames within FRAME_WINDOW_NS of a camera
-    frame, each projected with the IMU pose at its own time. None if no usable frame."""
+    """Confirm nearby ToF evidence using each frame's IMU pose.
+
+    If no frame matches the camera time, return no lane evidence and a count of zero.
+    """
     per_frame = []
     for frame in tof_frames:
         if abs(frame.timestamp_ns - frame_ns) > FRAME_WINDOW_NS:
@@ -119,12 +125,12 @@ def hazards_near(tof_frames, frame_ns, imu, mount):
 def fused_decision(scores, threshold, hazards):
     """Camera picks the lane, ToF can veto it.
 
-    hazards=None means no ToF data: the camera decides alone."""
+    Without confirmed ToF hazards, use the camera decision."""
+    if hazards is not None and hazards[1].kind == "drop":
+        return "stop"
     left, center, right = scores
     if left is None or center is None or right is None:
         return "unknown"
-    if hazards is not None and hazards[1].kind == "drop":
-        return "stop"  # never step toward a drop-off
     blocked = [h is not None and h.kind is not None for h in (hazards or [None] * 3)]
     walk = [s >= threshold and not b for s, b in zip(scores, blocked, strict=True)]
     if walk[1]:

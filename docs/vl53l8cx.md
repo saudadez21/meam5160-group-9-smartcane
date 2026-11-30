@@ -35,7 +35,13 @@ to the left in the camera view. The live grid and projection reverse both
 axes to match the image. The driver returns arrays in the original sensor
 order.
 
-Add `--view 8080 --tof` to a live BEV command to show the ToF grid.
+Add `--view 8080 --tof` to a live BEV command to show the ToF grid and lane evidence.
+The preview shows the camera-only decision and the decision after ToF vetoes.
+Each lane needs at least two reliable zones of the same kind in each of two
+nearby frames to confirm a floor return or a hazard. Lanes without confirmed
+ToF evidence show `unknown`. A confirmed hazard can veto a camera lane.
+The ground projection assumes the cane tip touches the floor. Lifting the
+cane can make level floor returns appear low enough to trigger a drop veto.
 
 ## Camera alignment preview
 

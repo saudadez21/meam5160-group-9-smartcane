@@ -14,7 +14,7 @@ from calibration_common import IMAGE_SIZE
 from calibration_web import preview_server
 from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH, load_intrinsics
 from cubie_io import DEVICE, CameraFrames, add_imu_args, imu_stream
-from live_preview import LivePreview, ToFPreview
+from live_preview import TOF_MAX_FRAME_GAP_NS, LivePreview, ToFPreview
 from serial_output import SerialOutput, decision_line
 
 from smartcane.vision.bev import (
@@ -64,6 +64,7 @@ def process_frame(
         "left": None,
         "center": None,
         "right": None,
+        "camera_decision": "unknown",
         "decision": "unknown",
         "pose_status": "matched",
         "tof_frames": None,
@@ -101,17 +102,25 @@ def process_frame(
                 row[f"tof_{name}"] = hazard.label()
         if extras is not None and lookup is not None and frames:
             nearest = min(frames, key=lambda f: abs(f.timestamp_ns - frame_ns))
-            points, tentative = tof_ground_points(nearest, pose)
-            extras["tof_points"] = points[~np.asarray(tentative, dtype=bool)]
+            if abs(nearest.timestamp_ns - frame_ns) <= TOF_MAX_FRAME_GAP_NS:
+                try:
+                    tof_orientation = imu.orientation_at(nearest.timestamp_ns)
+                    tof_pose = mount.ground_pose(tof_orientation.quaternion)
+                except ValueError:
+                    pass
+                else:
+                    points, tentative = tof_ground_points(nearest, tof_pose)
+                    extras["tof_points"] = points[~tentative]
     if lookup is not None:
         scores = grid.lane_scores(lookup.sample(labels, UNKNOWN))
         row["left"], row["center"], row["right"] = [
             round(score, 3) if score is not None else None for score in scores
         ]
+        row["camera_decision"] = lane_decision(scores, threshold)
         row["decision"] = (
             fused_decision(scores, threshold, hazards)
             if tof is not None
-            else lane_decision(scores, threshold)
+            else row["camera_decision"]
         )
     row["frame_age_ms"] = round((time.monotonic_ns() - frame_ns) / 1e6, 1)
     return row, resized, labels, lookup
@@ -290,7 +299,7 @@ def main(backend):
             start, frame_ns, count = time.monotonic(), -1, 0
             while not args.seconds or time.monotonic() - start < args.seconds:
                 frame_ns, raw = camera.latest(after_ns=frame_ns)
-                extras = {}
+                extras = {} if viewer is not None else None
                 row, resized, labels, lookup = process_frame(
                     frame_ns,
                     raw,
