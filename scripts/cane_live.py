@@ -35,6 +35,7 @@ from smartcane.vision.tof_hazards import (
     hazards_near,
 )
 from smartcane.vision.tof_projection import tof_ground_points
+from smartcane.vision.waypoint import PLANNING_WIDTH_M, WaypointPlanner
 
 # BGR colors for ToF points on the BEV panel.
 TOF_COLORS = {
@@ -49,10 +50,19 @@ MODEL_PATH = Path(__file__).resolve().parents[1] / "models/cane_ppliteseg_640x35
 
 
 def process_frame(
-    frame_ns, raw, imu, mount, segmenter, grid, threshold, tof=None, extras=None
+    frame_ns,
+    raw,
+    imu,
+    mount,
+    segmenter,
+    grid,
+    threshold,
+    tof=None,
+    extras=None,
+    *,
+    waypoint_planner=None,
 ):
-    """Segment one frame, score the lanes and decide. With tof, ToF hazards can veto
-    lanes; extras (a dict) receives the ToF ground points for drawing."""
+    """Segment a frame, match its IMU pose and decide on a direction."""
     row = {
         "frame_host_ns": frame_ns,
         "imu_nearest_ms": None,
@@ -72,6 +82,8 @@ def process_frame(
         "tof_center": None,
         "tof_right": None,
     }
+    if waypoint_planner is not None:
+        row.update(waypoint_index=None, waypoint_clear_m=None)
     lookup = None
     try:
         orientation = imu.orientation_at(frame_ns)
@@ -116,12 +128,27 @@ def process_frame(
         row["left"], row["center"], row["right"] = [
             round(score, 3) if score is not None else None for score in scores
         ]
-        row["camera_decision"] = lane_decision(scores, threshold)
-        row["decision"] = (
-            fused_decision(scores, threshold, hazards)
-            if tof is not None
-            else row["camera_decision"]
-        )
+        if waypoint_planner is None:
+            row["camera_decision"] = lane_decision(scores, threshold)
+            row["decision"] = (
+                fused_decision(scores, threshold, hazards)
+                if tof is not None
+                else row["camera_decision"]
+            )
+        else:
+            plan_lookup = waypoint_planner.grid.lookup(pose, MODEL_SIZE)
+            plan_labels = plan_lookup.sample(labels, UNKNOWN)
+            camera_plan = waypoint_planner.plan(plan_labels)
+            plan = (
+                waypoint_planner.plan(plan_labels, hazards)
+                if hazards is not None and any(h.kind is not None for h in hazards)
+                else camera_plan
+            )
+            row["camera_decision"] = camera_plan.decision
+            row["decision"] = plan.decision
+            row["waypoint_index"] = plan.selected
+            if plan.selected is not None:
+                row["waypoint_clear_m"] = round(plan.paths[plan.selected].clear_m, 2)
     row["frame_age_ms"] = round((time.monotonic_ns() - frame_ns) / 1e6, 1)
     return row, resized, labels, lookup
 
@@ -218,10 +245,16 @@ def main(backend):
     parser.add_argument("--mount", type=Path, default=EXTRINSICS_PATH)
     parser.add_argument("--seconds", type=float, default=0, help="0 runs until Ctrl+C")
     parser.add_argument(
+        "--policy",
+        choices=("lanes", "waypoint"),
+        default="lanes",
+        help="choose between lane scores and five candidate paths (default: lanes)",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
-        help="walkable fraction required per lane",
+        help="walkable fraction required for the lanes policy",
     )
     parser.add_argument(
         "--view", type=int, metavar="PORT", help="serve a browser preview"
@@ -237,7 +270,7 @@ def main(backend):
     parser.add_argument(
         "--tof",
         action="store_true",
-        help="read the ToF: obstacles, steps and drop-offs veto lanes (and are shown)",
+        help="read the ToF and use confirmed hazards in the decision and preview",
     )
     parser.add_argument("--tof-bus", default="/dev/i2c-7", help="ToF I2C device")
     parser.add_argument("--log", type=Path, help="write metrics to this new CSV file")
@@ -263,6 +296,15 @@ def main(backend):
         intrinsics = load_intrinsics(args.intrinsics)
         mount = MountCalibration.load(args.mount, intrinsics.digest)
         grid = GroundGrid(intrinsics.matrix, intrinsics.distortion, IMAGE_SIZE)
+        waypoint_planner = None
+        if args.policy == "waypoint":
+            planning_grid = GroundGrid(
+                intrinsics.matrix,
+                intrinsics.distortion,
+                IMAGE_SIZE,
+                width_m=PLANNING_WIDTH_M,
+            )
+            waypoint_planner = WaypointPlanner(planning_grid)
         with ExitStack() as stack:
             if backend == "CPU":
                 segmenter = CpuSegmenter(args.model, args.threads)
@@ -292,7 +334,7 @@ def main(backend):
                     )
                 )
             print(
-                f"{backend} segmentation ready. "
+                f"{backend} segmentation ready ({args.policy} policy). "
                 "BEV assumes the cane tip is on the floor.",
                 flush=True,
             )
@@ -310,6 +352,7 @@ def main(backend):
                     args.threshold,
                     tof=tof,
                     extras=extras,
+                    waypoint_planner=waypoint_planner,
                 )
                 if stream is not None:
                     if writer is None:
