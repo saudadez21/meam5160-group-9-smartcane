@@ -177,7 +177,9 @@ def process_frame(
                 else row["camera_decision"]
             )
         else:
-            plan_lookup = waypoint_planner.grid.lookup(pose, MODEL_SIZE)
+            plan_lookup = lookup
+            if waypoint_planner.grid is not grid:
+                plan_lookup = waypoint_planner.grid.lookup(pose, MODEL_SIZE)
             plan_labels = plan_lookup.sample(labels, UNKNOWN)
             camera_plan = waypoint_planner.plan(plan_labels)
             plan = (

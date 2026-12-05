@@ -15,6 +15,9 @@ imu = [
 cpu = [
     "onnxruntime>=1.32",
 ]
+demo = [
+    "websockets>=15.0.1,<18",
+]
 
 [dependency-groups]
 dev = [

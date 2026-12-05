@@ -24,8 +24,9 @@ class ToFPreview:
     preview stops; while it is down, `recent_frames()` is empty, so the live
     decision falls back to the camera alone."""
 
-    def __init__(self, bus):
+    def __init__(self, bus, *, on_frame=None):
         self.bus = bus
+        self.on_frame = on_frame
         self.lock = Lock()
         self.stopped = Event()
         self.thread = Thread(target=self.read, daemon=True)
@@ -54,6 +55,8 @@ class ToFPreview:
                         now = time.monotonic_ns()
                         if frame is not None:
                             last = now
+                            if self.on_frame is not None:
+                                self.on_frame(frame)
                             with self.lock:
                                 self.frames.append(frame)
                         elif now - last > TOF_STALL_NS:

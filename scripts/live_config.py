@@ -14,9 +14,12 @@ PATH_KEYS = {"model", "library", "intrinsics", "mount", "log"}
 
 
 def toml_args(path):
-    """Turn flat TOML settings into arguments for the CLI's regular validation."""
     with path.open("rb") as source:
-        settings = tomllib.load(source)
+        return settings_args(tomllib.load(source))
+
+
+def settings_args(settings):
+    """Turn flat TOML settings into arguments for the CLI's regular validation."""
     args = []
     for key, value in settings.items():
         if key in {"help", "config"} or not key.isidentifier():

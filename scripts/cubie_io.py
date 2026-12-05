@@ -63,8 +63,9 @@ def gpio_location(value):
 class CameraFrames:
     """Drain camera frames continuously so low-rate preview does not age the frames."""
 
-    def __init__(self, camera):
+    def __init__(self, camera, *, on_jpeg=None):
         self.camera = camera
+        self.on_jpeg = on_jpeg
         self.changed = Condition()
         self.stopped = Event()
         self.frame = None
@@ -72,7 +73,7 @@ class CameraFrames:
         self.thread = Thread(target=self.read, daemon=True)
 
     def __enter__(self):
-        self.cap = open_camera(self.camera)
+        self.cap = open_camera(self.camera, native_mjpeg=self.on_jpeg is not None)
         self.thread.start()
         return self
 
@@ -84,8 +85,23 @@ class CameraFrames:
     def read(self):
         try:
             while not self.stopped.is_set():
-                raw = read_frame(self.cap)
-                stamp = time.monotonic_ns()
+                if self.on_jpeg is None:
+                    raw = read_frame(self.cap)
+                    stamp = time.monotonic_ns()
+                else:
+                    ok, encoded = self.cap.read()
+                    stamp = time.monotonic_ns()
+                    if not ok or encoded is None:
+                        raise RuntimeError("Failed to read native camera JPEG")
+                    jpeg = encoded.tobytes()
+                    if not jpeg.startswith(b"\xff\xd8"):
+                        raise RuntimeError(
+                            "Expected native JPEG frames from the camera"
+                        )
+                    raw = cv2.imdecode(encoded.reshape(-1), cv2.IMREAD_COLOR)
+                    if raw is None or raw.shape != (IMAGE_SIZE[1], IMAGE_SIZE[0], 3):
+                        raise RuntimeError("Unexpected native camera frame")
+                    self.on_jpeg(stamp, jpeg)
                 with self.changed:
                     self.frame = (stamp, raw)
                     self.changed.notify_all()

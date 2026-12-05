@@ -107,6 +107,9 @@ The live script uses the repository's ONNX model, camera intrinsics, and `camera
 
 ## Live A733 NPU segmentation and BEV
 
+For a presentation with local rendering and speech on the viewing computer,
+use the [two-computer WebSocket demo](docs/live-demo.md).
+
 The NPU runner defaults to `models/cane_ppliteseg_640x352_night_pcq_a733.nb`.
 To run the day model, add `--model models/cane_ppliteseg_640x352_pcq_a733.nb`.
 See the conversion workflow and night model inputs in the [WSL guide](docs/npu-wsl.md) and [night model notes](https://github.com/saudadez21/meam5160-group-9-smartcane/blob/68bd95b/docs/night-model.md).

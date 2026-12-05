@@ -8,6 +8,7 @@ every few seconds and interrupts whatever is being said.
 import os
 import re
 import subprocess
+import sys
 
 PHRASES = {
     "go straight": "Straight",
@@ -67,11 +68,15 @@ class SpeechPolicy:
 class SpeechOutput:
     """Run the text-to-speech command in the background; never blocks the loop."""
 
-    def __init__(self, command=("espeak-ng", "-s", "165")):
-        self.command = list(command)
+    def __init__(self, command=None):
+        self.windows_voice = command is None and sys.platform == "win32"
+        self.command = list(
+            command if command is not None else ("espeak-ng", "-s", "165")
+        )
         self.process = None
         env = dict(os.environ)
-        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        if sys.platform != "win32":
+            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         self.env = env
 
     def __enter__(self):
@@ -97,10 +102,26 @@ class SpeechOutput:
             if not interrupt:
                 return False
             self._stop()
+        command, env = [*self.command, text], self.env
+        flags = 0
+        if self.windows_voice:
+            # Pass network text as data, outside the PowerShell command string.
+            env = dict(env, SMARTCANE_SPEECH_TEXT=text)
+            command = [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-Type -AssemblyName System.Speech; "
+                "(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak("
+                "$env:SMARTCANE_SPEECH_TEXT)",
+            ]
+            flags = subprocess.CREATE_NO_WINDOW
         self.process = subprocess.Popen(
-            [*self.command, text],
-            env=self.env,
+            command,
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            creationflags=flags,
         )
         return True
