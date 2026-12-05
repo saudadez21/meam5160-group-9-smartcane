@@ -142,10 +142,12 @@ cd ~/meam5160-group-9-smartcane && uv run --locked --extra cpu --extra imu pytho
 | `--tof` | 读 ToF，**参与决策**（否决路线），网页上也显示 | 不开 |
 | `--tof-bus` | ToF 的 I2C 设备 | `/dev/i2c-7` |
 | `--bev-image` | 俯视图显示**真实画面**（贴胶带验证距离用），不显示分割颜色 | 关 |
-| `--threshold` | 一条路线"可走"所需的比例 | `0.5` |
+| `--policy` | `lanes`：左中右三条道；`waypoint`：5 条候选路线（见第 5 节） | `lanes` |
+| `--threshold` | 一条路线"可走"所需的比例（`lanes` 策略） | `0.5` |
 | `--log FILE` | 每帧写一行 CSV。**文件不能已存在** | 不写 |
 | `--serial DEVICE` | 每帧把决策发一行到串口（见 4.4） | 不发 |
 | `--baud` | 串口波特率（9600 / 19200 / 38400 / 57600 / 115200） | `115200` |
+| `--speak` | 把决策用语音播出来（见 4.5） | 不播 |
 | `--seconds N` | 跑 N 秒后自动停 | `0`（一直跑） |
 | `--threads N` | 仅 CPU 版：ONNX Runtime 线程数 | `4` |
 | `--spi-device` / `--int-line` / `--rst-line` / `--wake-line` | IMU 接线 | PCB V2 的默认值 |
@@ -183,6 +185,59 @@ sudo usermod -aG dialout radxa
 
 电脑那头用串口监视器（Arduino IDE、`screen /dev/tty.usbserial-xxx 115200`）就能看到决策。
 
+### 4.5 语音播报（`--speak`）
+
+加上 `--speak`，程序会把决策**说出来**，从默认音频输出播放，比如蓝牙 AirPods。用的是 `espeak-ng`，在后台播放，不会拖慢每帧的处理。
+
+| 规则 | 说明 |
+|---|---|
+| 决策稳定 3 帧才播 | 来回跳的决策不播 |
+| 跟上一次播的不一样才播 | 一直直行不会一直说 "Straight" |
+| `stop` 持续时每 4 秒提醒一次 | 并且会打断正在说的话 |
+| 开了 `--tof` 时，正前方有危险会带上距离 | 例如 "Stop. Obstacle, 0.5 meters" |
+| `unknown` 不播 | 避免误报 |
+
+**一次性准备（每块板子只做一次）**
+
+1. 装语音合成：`sudo apt install -y espeak-ng`
+2. 让 radxa 用户能用蓝牙音频。板子开机会进 HDMI 登录界面（sddm），PipeWire 默认只把蓝牙音频给"坐在屏幕前"的那个会话，SSH 登录的 radxa 用户拿不到：
+
+   ```sh
+   mkdir -p ~/.config/wireplumber/wireplumber.conf.d
+   printf 'wireplumber.profiles = {\n  main = {\n    monitor.bluez.seat-monitoring = disabled\n  }\n}\n' \
+     > ~/.config/wireplumber/wireplumber.conf.d/80-bluez-no-seat.conf
+   systemctl --user restart wireplumber
+   ```
+
+3. 配对耳机：AirPods 放在充电盒里、打开盖子，长按盒子背面的按钮直到**白灯闪烁**；附近手机、电脑的蓝牙先关掉，否则它会连回去。然后运行：
+
+   ```sh
+   scripts/pair_airpods.sh AA:BB:CC:DD:EE:FF
+   ```
+
+   耳机地址用 `bluetoothctl --timeout 30 scan on` 和 `bluetoothctl devices` 查。脚本会一直扫描，等耳机出现了再配对、信任、连接。
+   我们组的耳机（Ptrz AirPods）已经配好了，地址是 `38:EC:0D:C8:F8:AB`，这一步不用再做。
+
+**每次开机**
+
+登录界面每次开机都会启动并占住蓝牙音频，所以要先关掉它，再连耳机、启动程序：
+
+```sh
+sudo systemctl stop sddm
+scripts/connect_airpods.sh
+~/run_npu_tof.sh --policy waypoint --speak
+```
+
+`connect_airpods.sh` 会自动重试连接、把耳机设成默认输出，最后说一句 "AirPods connected"。换耳机的话把地址作为参数传进去。
+想彻底省掉第一步，可以永久关掉登录界面：`sudo systemctl disable --now sddm`。要恢复就运行 `sudo systemctl enable --now sddm`。
+
+| 问题 | 怎么办 |
+|---|---|
+| 脚本说 sddm 正在运行 | 先运行 `sudo systemctl stop sddm` |
+| 连不上（`page-timeout`） | 把耳机从盒子里拿出来；手机、Mac 的蓝牙关掉；再运行一次 |
+| 蓝牙连上了但没声音 | `systemctl --user restart wireplumber`，再运行一次脚本 |
+| AirPods 放回盒子 | 会断开，拿出来后重新运行 `scripts/connect_airpods.sh` |
+
 ---
 
 ## 5. 网页预览
@@ -202,6 +257,17 @@ Open http://10.103.204.125:8080/
 - **右边**：俯视网格，0.5–2.5 m 的距离线，黄线是正前方
   - 开了 `--tof` 时还有彩色圆点：**灰** 地面、**橙** 台阶、**红** 障碍、**蓝** 下坡
 - **下方**：决策、俯仰、横滚、高度、推理时间、L/C/R 分数、8×8 ToF 距离表
+- **加了 `--policy waypoint` 时**：俯视图上画出 5 条候选路线（L2 左大弯、L1 左小弯、S 直行、R1 右小弯、R2 右大弯），下方有路线表
+
+  | 线型 | 含义 |
+  |---|---|
+  | 粗绿线 | 被选中的路线 |
+  | 浅绿线 | 可走长度够（≥ 0.8 m） |
+  | 黄线 | 能走但太短 |
+  | 灰色虚线 | 没观测到可走的地面 |
+  | 红色 ✕ | 在这里被挡住 |
+
+  路线表每行是一条路线：可走长度、结束原因（`Clear to 2 m` 走到头、`Blocked` 被挡、`Out of view` 看不到），被选中的那行高亮。
 
 ---
 

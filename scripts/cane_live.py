@@ -16,6 +16,7 @@ from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH, load_intrinsic
 from cubie_io import DEVICE, CameraFrames, add_imu_args, imu_stream
 from live_preview import TOF_MAX_FRAME_GAP_NS, LivePreview, ToFPreview
 from serial_output import SerialOutput, decision_line
+from speech_output import SpeechOutput, SpeechPolicy
 
 from smartcane.vision.bev import (
     GRID_CELL_M,
@@ -35,7 +36,12 @@ from smartcane.vision.tof_hazards import (
     hazards_near,
 )
 from smartcane.vision.tof_projection import tof_ground_points
-from smartcane.vision.waypoint import PLANNING_WIDTH_M, WaypointPlanner
+from smartcane.vision.waypoint import (
+    CURVATURES,
+    MIN_CLEAR_M,
+    PLANNING_WIDTH_M,
+    WaypointPlanner,
+)
 
 # BGR colors for ToF points on the BEV panel.
 TOF_COLORS = {
@@ -47,6 +53,44 @@ TOF_COLORS = {
 }
 
 MODEL_PATH = Path(__file__).resolve().parents[1] / "models/cane_ppliteseg_640x352.onnx"
+
+
+def waypoint_overlay(planner, plan):
+    """The five candidate paths for the web preview: ground points in meters
+    (x right, y forward from below the camera) and how far each one is clear."""
+    paths = []
+    for index, (points, score) in enumerate(
+        zip(planner.centers, plan.paths, strict=True)
+    ):
+        paths.append(
+            {
+                "curvature": CURVATURES[index],
+                "points": np.round(points, 3).tolist(),
+                "start_m": score.start_m,
+                "end_m": score.end_m,
+                "clear_m": round(score.clear_m, 2),
+                "limit": score.limit,
+            }
+        )
+    return {
+        "decision": plan.decision,
+        "selected": plan.selected,
+        "min_clear_m": MIN_CLEAR_M,
+        "paths": paths,
+    }
+
+
+def bev_frame(grid, segmentation_width, bev_width):
+    """Where the ground view is in the stitched preview and what it covers."""
+    total = segmentation_width + bev_width
+    return {
+        "left": segmentation_width / total,
+        "width": bev_width / total,
+        "x_min_m": float(grid.x[0] - GRID_CELL_M / 2),
+        "x_max_m": float(grid.x[-1] + GRID_CELL_M / 2),
+        "near_m": float(grid.y[-1] - GRID_CELL_M / 2),
+        "far_m": GRID_FAR_M,
+    }
 
 
 def process_frame(
@@ -147,6 +191,8 @@ def process_frame(
             row["camera_decision"] = camera_plan.decision
             row["decision"] = plan.decision
             row["waypoint_index"] = plan.selected
+            if extras is not None:
+                extras["waypoint"] = waypoint_overlay(waypoint_planner, plan)
             if plan.selected is not None:
                 row["waypoint_clear_m"] = round(plan.paths[plan.selected].clear_m, 2)
     row["frame_age_ms"] = round((time.monotonic_ns() - frame_ns) / 1e6, 1)
@@ -280,6 +326,11 @@ def main(backend):
         help="also send each decision as a text line to this serial port",
     )
     parser.add_argument("--baud", type=int, default=115200, help="serial baud rate")
+    parser.add_argument(
+        "--speak",
+        action="store_true",
+        help="speak decision changes on the default audio output (espeak-ng)",
+    )
     add_imu_args(parser)
     args = parser.parse_args()
     if sys.platform != "linux":
@@ -325,8 +376,10 @@ def main(backend):
                 if args.serial
                 else None
             )
+            speech = stack.enter_context(SpeechOutput()) if args.speak else None
+            speech_policy = SpeechPolicy()
             if args.view is not None:
-                viewer = LivePreview(tof)
+                viewer = LivePreview(tof, bev_frame(grid, MODEL_SIZE[0], 320))
                 page = Path(__file__).with_name("live_bev.html").read_bytes()
                 stack.enter_context(
                     preview_server(
@@ -365,11 +418,18 @@ def main(backend):
                     if "tof_points" in extras:
                         bev = draw_tof(bev, grid, extras["tof_points"])
                     viewer.publish(
-                        count, np.hstack((overlay(resized, labels), bev)), row
+                        count,
+                        np.hstack((overlay(resized, labels), bev)),
+                        row,
+                        extras.get("waypoint"),
                     )
                 print_frame(count, row)
                 if serial is not None:
                     serial.send(decision_line(count, row))
+                if speech is not None:
+                    words = speech_policy.update(row, time.monotonic())
+                    if words:
+                        speech.say(words, interrupt=row["decision"] == "stop")
                 count += 1
     except KeyboardInterrupt:
         pass

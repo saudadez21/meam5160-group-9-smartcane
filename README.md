@@ -29,6 +29,11 @@ crossing its lane at that distance. A confirmed center drop-off forces `stop`.
 With no qualifying path, the result is `stop` if every path was blocked and
 `unknown` if coverage was insufficient.
 
+With `--view`, the live page draws the five paths over the ground view: the
+selected path in bold green, other long-enough paths in light green, short ones
+in amber, unobserved parts dashed and a red cross where a path is blocked. A
+table below lists each path's clear length and why it ended.
+
 The default `--policy lanes` uses `--threshold`. With waypoint mode and `--log`,
 `waypoint_index` identifies the selected path from left to right (0 through 4) and
 `waypoint_clear_m` reports its observed walkable length.
@@ -36,6 +41,50 @@ The default `--policy lanes` uses `--threshold`. With waypoint mode and `--log`,
 ## Serial decision output
 
 Add `--serial DEVICE` (and optionally `--baud`, default 115200) to either live runner to send one ASCII line per frame, 8N1 with `\r\n` endings, such as `00214,stop,L0.13,C0.84,R0.55,ToF clear/obstacle 0.46 m/clear`. Lines are dropped rather than blocking when nothing reads the port. Try it with `--serial /dev/tty` to see the lines in the current terminal; a USB serial adapter appears as `/dev/ttyUSB0`, and the user needs to be in the `dialout` group.
+## Spoken decisions
+
+Add `--speak` to either live runner to say the decision out loud on the default audio output, for example Bluetooth AirPods. It uses `espeak-ng` in the background, so it never slows the frame loop.
+
+- A decision is spoken after it holds for 3 frames and differs from the last spoken one, so frame-to-frame flicker stays silent.
+- A held `stop` is repeated every 4 s and interrupts anything being said. With `--tof`, a center hazard adds its distance, for example "Stop. Obstacle, 0.5 meters".
+- `unknown` is never spoken.
+
+### One-time setup on the Cubie
+
+Install the speech engine:
+
+```sh
+sudo apt install -y espeak-ng
+```
+
+The Cubie logs in on the HDMI login screen (`sddm`), and by default PipeWire only gives Bluetooth audio to that seat session. Let the `radxa` user (SSH, no seat) use Bluetooth audio:
+
+```sh
+mkdir -p ~/.config/wireplumber/wireplumber.conf.d
+printf 'wireplumber.profiles = {\n  main = {\n    monitor.bluez.seat-monitoring = disabled\n  }\n}\n' \
+  > ~/.config/wireplumber/wireplumber.conf.d/80-bluez-no-seat.conf
+systemctl --user restart wireplumber
+```
+
+Pair the earbuds once. Put AirPods in pairing mode (case lid open, hold the case button until the light flashes white) and turn off Bluetooth on nearby phones and laptops that know them, then run:
+
+```sh
+scripts/pair_airpods.sh AA:BB:CC:DD:EE:FF
+```
+
+Find the address with `bluetoothctl --timeout 30 scan on` and `bluetoothctl devices`. The script keeps scanning until the earbuds appear, then pairs, trusts and connects them.
+
+### After every boot
+
+The login screen starts again on every boot and takes the Bluetooth audio. Stop it, connect the earbuds, then start the live runner:
+
+```sh
+sudo systemctl stop sddm
+scripts/connect_airpods.sh
+~/run_npu_tof.sh --policy waypoint --speak
+```
+
+`connect_airpods.sh` takes the earbuds' address as an optional argument. It retries the connection, makes the earbuds the default output and says "AirPods connected". To skip the first step for good, disable the login screen with `sudo systemctl disable --now sddm` (`sudo systemctl enable --now sddm` brings it back).
 
 ## Live CPU segmentation and BEV
 

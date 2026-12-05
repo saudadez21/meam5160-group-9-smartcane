@@ -108,24 +108,31 @@ class ToFPreview:
 
 
 class LivePreview:
-    def __init__(self, tof=None):
+    def __init__(self, tof=None, bev_frame=None):
         self.tof = tof
+        # Where the ground view sits in the preview image and the ground area it covers,
+        # so the page can draw paths over it.
+        self.bev_frame = bev_frame
         self.frames = deque(maxlen=4)
         self.lock = Lock()
 
-    def publish(self, sequence, image, row):
+    def publish(self, sequence, image, row, waypoint=None):
         ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 65])
         if not ok:
             raise RuntimeError("Could not encode live preview")
         with self.lock:
-            self.frames.append((sequence, encoded.tobytes(), row))
+            self.frames.append((sequence, encoded.tobytes(), row, waypoint))
 
     def status(self):
         with self.lock:
             status = {"sequence": None}
             if self.frames:
-                sequence, _, row = self.frames[-1]
+                sequence, _, row, waypoint = self.frames[-1]
                 status = dict(row, sequence=sequence)
+                if waypoint is not None:
+                    status["waypoint"] = waypoint
+        if self.bev_frame is not None:
+            status["bev_frame"] = self.bev_frame
         if self.tof is not None:
             status["tof"] = self.tof.status()
         return status
@@ -133,5 +140,5 @@ class LivePreview:
     def jpeg(self, sequence):
         with self.lock:
             return next(
-                (jpeg for number, jpeg, _ in self.frames if number == sequence), None
+                (jpeg for number, jpeg, *_ in self.frames if number == sequence), None
             )

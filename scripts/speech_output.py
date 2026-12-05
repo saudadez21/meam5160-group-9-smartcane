@@ -1,0 +1,106 @@
+"""Speak live decisions through the default audio output (e.g. Bluetooth AirPods).
+
+A decision is spoken only after it has held for a few frames and differs from the
+last spoken one, so frame-to-frame flicker stays silent. A held "stop" is repeated
+every few seconds and interrupts whatever is being said.
+"""
+
+import os
+import re
+import subprocess
+
+PHRASES = {
+    "go straight": "Straight",
+    "go left": "Left",
+    "go right": "Right",
+    "stop": "Stop",
+}
+HAZARD = re.compile(r"^(obstacle|step|drop)\b\s*([0-9.]+)?")
+
+
+def phrase_for(row):
+    """The words to say for this frame's decision, or None for no announcement."""
+    words = PHRASES.get(row.get("decision"))
+    if words is None:
+        return None
+    center = row.get("tof_center")
+    if row.get("decision") == "stop" and center:
+        match = HAZARD.match(center)
+        if match:
+            kind = {"drop": "Drop off"}.get(match.group(1), match.group(1).capitalize())
+            words += f". {kind}"
+            if match.group(2):
+                words += f", {float(match.group(2)):.1f} meters"
+    return words
+
+
+class SpeechPolicy:
+    """Decide when to speak. Pure logic: feed it one row per frame."""
+
+    def __init__(self, stable_frames=3, stop_repeat_s=4.0):
+        self.stable_frames = stable_frames
+        self.stop_repeat_s = stop_repeat_s
+        self.candidate = None
+        self.count = 0
+        self.spoken = None
+        self.spoken_at = None
+
+    def update(self, row, now_s):
+        decision = row.get("decision")
+        if decision == self.candidate:
+            self.count += 1
+        else:
+            self.candidate, self.count = decision, 1
+        if decision not in PHRASES or self.count < self.stable_frames:
+            return None
+        repeat = (
+            decision == "stop"
+            and self.spoken == "stop"
+            and now_s - self.spoken_at >= self.stop_repeat_s
+        )
+        if decision != self.spoken or repeat:
+            self.spoken, self.spoken_at = decision, now_s
+            return phrase_for(row)
+        return None
+
+
+class SpeechOutput:
+    """Run the text-to-speech command in the background; never blocks the loop."""
+
+    def __init__(self, command=("espeak-ng", "-s", "165")):
+        self.command = list(command)
+        self.process = None
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        self.env = env
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._stop()
+
+    def busy(self):
+        return self.process is not None and self.process.poll() is None
+
+    def _stop(self):
+        if self.busy():
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+
+    def say(self, text, interrupt=False):
+        """Start speaking text. Returns False when skipped because speech is busy."""
+        if self.busy():
+            if not interrupt:
+                return False
+            self._stop()
+        self.process = subprocess.Popen(
+            [*self.command, text],
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return True
