@@ -101,7 +101,6 @@ cd ~/meam5160-group-9-smartcane || exit 1
 VIPLITE_DIR="$PWD/third_party/viplite"
 export LD_LIBRARY_PATH="$VIPLITE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec uv run --locked --extra imu python scripts/cane_live_npu.py \
-  --model "$PWD/models/cane_ppliteseg_640x352_pcq_a733.nb" \
   --library "$VIPLITE_DIR/smartcane-viplite.so" \
   --camera /dev/video0 --view 8080 --tof \
   --log "/tmp/npu_tof_$(date +%H%M%S).csv" "$@"
@@ -116,13 +115,19 @@ chmod +x ~/run_npu_tof.sh
 ```
 
 后面还可以加参数，比如 `~/run_npu_tof.sh --bev-image`。
+NPU 默认加载夜间模型。要选日间模型，加 `--model models/cane_ppliteseg_640x352_pcq_a733.nb`。
 
 ### 4.2 完整命令
 
 **NPU 版本**（推荐：每帧约 85 ms，CPU 负载小，ToF 不容易掉电）：
 
 ```sh
-cd ~/meam5160-group-9-smartcane && VIPLITE_DIR="$PWD/third_party/viplite" && LD_LIBRARY_PATH="$VIPLITE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" uv run --locked --extra imu python scripts/cane_live_npu.py --model "$PWD/models/cane_ppliteseg_640x352_pcq_a733.nb" --library "$VIPLITE_DIR/smartcane-viplite.so" --camera /dev/video0 --view 8080 --tof --log /tmp/npu_tof_$(date +%H%M%S).csv
+cd ~/meam5160-group-9-smartcane
+VIPLITE_DIR="$PWD/third_party/viplite"
+LD_LIBRARY_PATH="$VIPLITE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  uv run --locked --extra imu python scripts/cane_live_npu.py \
+  --library "$VIPLITE_DIR/smartcane-viplite.so" \
+  --camera /dev/video0 --view 8080 --tof --log "/tmp/npu_tof_$(date +%H%M%S).csv"
 ```
 
 **CPU 版本**（备用：每帧约 660–960 ms，8 核满载，**容易导致 ToF 掉电**）：

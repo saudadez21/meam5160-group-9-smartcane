@@ -100,7 +100,9 @@ The live script uses the repository's ONNX model, camera intrinsics, and `camera
 
 ## Live A733 NPU segmentation and BEV
 
-To rebuild the `.nb` model from the repository's ONNX export, follow the [WSL conversion guide](docs/npu-wsl.md).
+The NPU runner defaults to `models/cane_ppliteseg_640x352_night_pcq_a733.nb`.
+To run the day model, add `--model models/cane_ppliteseg_640x352_pcq_a733.nb`.
+See the conversion workflow and night model inputs in the [WSL guide](docs/npu-wsl.md) and [night model notes](https://github.com/saudadez21/meam5160-group-9-smartcane/blob/68bd95b/docs/night-model.md).
 
 The Cubie A7S uses the A733 VIPLite v2.0 SDK. Copy the files shown below from `viplite-tina/lib/aarch64-none-linux-gnu/v2.0/` in the SDK repository. [SDK files](https://github.com/ZIFENG278/ai-sdk/tree/main/viplite-tina/lib/aarch64-none-linux-gnu/v2.0) · [Radxa setup guide](https://docs.radxa.com/en/cubie/a7s/app-dev/npu-dev/cubie-acuity-usage#download-example-repository)
 
@@ -127,11 +129,10 @@ Start the live preview from the repository root using the compiled library.
 
 ```sh
 VIPLITE_DIR="$PWD/third_party/viplite"
-NPU_MODEL="$PWD/models/cane_ppliteseg_640x352_pcq_a733.nb"
 
 LD_LIBRARY_PATH="$VIPLITE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
   uv run --locked --extra imu python scripts/cane_live_npu.py \
-  --model "$NPU_MODEL" --library "$VIPLITE_DIR/smartcane-viplite.so" \
+  --library "$VIPLITE_DIR/smartcane-viplite.so" \
   --camera /dev/video0 --view 8080
 ```
 

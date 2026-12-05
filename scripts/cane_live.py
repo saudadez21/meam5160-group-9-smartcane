@@ -52,7 +52,9 @@ TOF_COLORS = {
     "drop": (255, 120, 0),
 }
 
-MODEL_PATH = Path(__file__).resolve().parents[1] / "models/cane_ppliteseg_640x352.onnx"
+MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
+CPU_MODEL_PATH = MODELS_DIR / "cane_ppliteseg_640x352.onnx"
+NPU_MODEL_PATH = MODELS_DIR / "cane_ppliteseg_640x352_night_pcq_a733.nb"
 
 
 def waypoint_overlay(planner, plan):
@@ -278,12 +280,17 @@ def main(backend):
         "--camera", default=str(DEVICE), help="camera index or Linux device path"
     )
     if backend == "CPU":
-        parser.add_argument("--model", type=Path, default=MODEL_PATH)
+        parser.add_argument("--model", type=Path, default=CPU_MODEL_PATH)
         parser.add_argument(
             "--threads", type=int, default=4, help="ONNX Runtime CPU threads"
         )
     else:
-        parser.add_argument("--model", type=Path, required=True, help="A733 .nb model")
+        parser.add_argument(
+            "--model",
+            type=Path,
+            default=NPU_MODEL_PATH,
+            help=f"A733 .nb model (default: {NPU_MODEL_PATH.name})",
+        )
         parser.add_argument(
             "--library", type=Path, required=True, help="SmartCane VIPLite library"
         )
@@ -387,7 +394,8 @@ def main(backend):
                     )
                 )
             print(
-                f"{backend} segmentation ready ({args.policy} policy). "
+                f"{backend} segmentation ready with {args.model.name} "
+                f"({args.policy} policy). "
                 "BEV assumes the cane tip is on the floor.",
                 flush=True,
             )
