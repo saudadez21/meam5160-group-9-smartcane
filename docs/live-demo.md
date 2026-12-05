@@ -47,9 +47,18 @@ uv run --locked --extra demo python scripts/live_client.py
 ```
 
 The client shows RGB and the segmentation overlay on the left. The right side
-shows the ground grid and five paths, with unknown areas in gray and the
-selected route highlighted. The client reconnects automatically. Press Q or
+shows the observed ground grid up to 4 m and five candidate paths up to 2 m.
+Unobserved cells are gray and the selected route is highlighted. The client
+reconnects automatically. Press Q or
 Esc to exit. `--no-speak` mutes the client for a run.
+
+Direction announcements include the selected waypoint's observed, continuous
+walkable distance when available, for example "Left. 1.2 meters clear".
+The distance excludes the initial blind area and is rounded down to 0.1 m.
+Announcements are sent on stable direction changes, so small distance changes
+do not repeat the same direction. A new connection uses the first frame to
+skip previously published speech. Speech older than 3 seconds is discarded.
+A new stop announcement can interrupt speech already playing.
 
 ## Record a session
 

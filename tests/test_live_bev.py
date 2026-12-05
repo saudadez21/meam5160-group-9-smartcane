@@ -264,6 +264,32 @@ class LiveProjectionTest(unittest.TestCase):
         self.assertEqual(tensor.shape, (1, 3, 352, 640))
         np.testing.assert_array_equal(tensor[0, :, 0, 0], [-1, -1, 1])
 
+    def test_farther_display_grid_keeps_the_decision_grid(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        imu, segmenter = Mock(), Mock()
+        imu.orientation_at.return_value = FrameOrientation(self.q, 0, 0)
+        labels = np.zeros(MODEL_SIZE[::-1], dtype=np.uint8)
+        segmenter.predict.return_value = frame[:352, :640], labels
+        display_grid = GroundGrid(self.matrix, np.zeros(5), (1280, 720), far_m=4)
+        extras = {}
+        row, _, _, lookup = process_frame(
+            123,
+            frame,
+            imu,
+            self.mount,
+            segmenter,
+            self.grid,
+            0.5,
+            extras=extras,
+            display_grid=display_grid,
+        )
+        display = extras["display_bev"]
+        decision_bev = lookup.sample(labels, UNKNOWN)
+        extra_rows = display_grid.shape[0] - self.grid.shape[0]
+        self.assertEqual(row["decision"], "go straight")
+        self.assertTrue(np.any(display[:extra_rows] == 0))
+        np.testing.assert_array_equal(display[extra_rows:], decision_bev)
+
     def test_upward_camera_reports_pose_but_skips_ground_projection(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         imu, mount, segmenter = Mock(), Mock(), Mock()

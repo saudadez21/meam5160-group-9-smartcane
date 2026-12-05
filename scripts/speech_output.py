@@ -5,6 +5,7 @@ last spoken one, so frame-to-frame flicker stays silent. A held "stop" is repeat
 every few seconds and interrupts whatever is being said.
 """
 
+import math
 import os
 import re
 import subprocess
@@ -17,15 +18,25 @@ PHRASES = {
     "stop": "Stop",
 }
 HAZARD = re.compile(r"^(obstacle|step|drop)\b\s*([0-9.]+)?")
+MAX_SPEECH_AGE_S = 3.0
 
 
 def phrase_for(row):
     """The words to say for this frame's decision, or None for no announcement."""
-    words = PHRASES.get(row.get("decision"))
+    decision = row.get("decision")
+    words = PHRASES.get(decision)
     if words is None:
         return None
+    if decision != "stop":
+        clear_m = row.get("waypoint_clear_m")
+        if type(clear_m) in (int, float) and math.isfinite(clear_m) and clear_m >= 0.1:
+            distance = math.floor(clear_m * 10) / 10
+            unit = "meter" if distance == 1.0 else "meters"
+            return f"{words}. {distance:g} {unit} clear"
+        return words
+
     center = row.get("tof_center")
-    if row.get("decision") == "stop" and center:
+    if center:
         match = HAZARD.match(center)
         if match:
             kind = {"drop": "Drop off"}.get(match.group(1), match.group(1).capitalize())
@@ -33,6 +44,28 @@ def phrase_for(row):
             if match.group(2):
                 words += f", {float(match.group(2)):.1f} meters"
     return words
+
+
+def fresh_announcement(speech, queued_s=0.0):
+    """Return a usable announcement from a live frame, including local queue time."""
+    if not isinstance(speech, dict):
+        return None
+    age = speech.get("age_s")
+    event_id = speech.get("id")
+    text = speech.get("text")
+    decision = speech.get("decision")
+    if (
+        type(age) in (int, float)
+        and 0 <= age <= MAX_SPEECH_AGE_S - queued_s
+        and type(event_id) is int
+        and event_id > 0
+        and isinstance(text, str)
+        and 0 < len(text) <= 256
+        and isinstance(decision, str)
+        and decision in PHRASES
+    ):
+        return speech
+    return None
 
 
 class SpeechPolicy:

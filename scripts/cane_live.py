@@ -102,6 +102,7 @@ def process_frame(
     extras=None,
     *,
     waypoint_planner=None,
+    display_grid=None,
 ):
     """Segment a frame, match its IMU pose and decide on a direction."""
     row = {
@@ -165,6 +166,10 @@ def process_frame(
                     points, tentative = tof_ground_points(nearest, tof_pose)
                     extras["tof_points"] = points[~tentative]
     if lookup is not None:
+        if extras is not None and display_grid is not None:
+            extras["display_bev"] = display_grid.lookup(pose, MODEL_SIZE).sample(
+                labels, UNKNOWN
+            )
         scores = grid.lane_scores(lookup.sample(labels, UNKNOWN))
         row["left"], row["center"], row["right"] = [
             round(score, 3) if score is not None else None for score in scores

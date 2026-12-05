@@ -2,8 +2,9 @@
 
 import cv2
 import numpy as np
+from demo_config import DISPLAY_FAR_M
 
-from smartcane.vision.bev import GRID_FAR_M, GRID_NEAR_M
+from smartcane.vision.bev import GRID_NEAR_M
 from smartcane.vision.segmentation_common import COLORS
 from smartcane.vision.waypoint import PATH_LENGTH_M, PLANNING_WIDTH_M
 
@@ -15,7 +16,7 @@ PALETTE = np.full((256, 3), UNKNOWN_COLOR, dtype=np.uint8)
 PALETTE[: len(COLORS)] = COLORS
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 CHOICES = (("LEFT", "go left"), ("FRONT", "go straight"), ("RIGHT", "go right"))
-HORIZON_M = 4.0
+HORIZON_M = DISPLAY_FAR_M
 
 
 def to_pixels(points):
@@ -79,10 +80,9 @@ def render(frame):
     panel = canvas[16:400, 448:832]
     panel[:] = UNKNOWN_COLOR
     near_row = round(MAP_SIZE * (1 - GRID_NEAR_M / HORIZON_M))
-    far_row = round(MAP_SIZE * (1 - GRID_FAR_M / HORIZON_M))
-    panel[far_row:near_row] = cv2.resize(
+    panel[:near_row] = cv2.resize(
         PALETTE[frame.bev],
-        (MAP_SIZE, near_row - far_row),
+        (MAP_SIZE, near_row),
         interpolation=cv2.INTER_NEAREST,
     )
     for meter in (1, 2, 3, 4):

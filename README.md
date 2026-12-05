@@ -46,6 +46,7 @@ Add `--serial DEVICE` (and optionally `--baud`, default 115200) to either live r
 Add `--speak` to either live runner to say the decision out loud on the default audio output, for example Bluetooth AirPods. It uses `espeak-ng` in the background, so it never slows the frame loop.
 
 - A decision is spoken after it holds for 3 frames and differs from the last spoken one, so frame-to-frame flicker stays silent.
+- In waypoint mode, a direction includes the selected path's continuous observed walkable distance, for example "Left. 1.2 meters clear".
 - A held `stop` is repeated every 4 s and interrupts anything being said. With `--tof`, a center hazard adds its distance, for example "Stop. Obstacle, 0.5 meters".
 - `unknown` is never spoken.
 

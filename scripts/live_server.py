@@ -13,12 +13,12 @@ from camera_imu_geometry import load_intrinsics
 from cane_live import process_frame
 from cane_record import IMU_SPI_SPEED_HZ
 from cubie_io import CameraFrames, imu_stream
-from demo_config import demo_args
+from demo_config import DISPLAY_FAR_M, demo_args
 from live_config import parse_live_args, settings_args
 from live_preview import ToFPreview
 from live_recording import record_live
 from live_stream import StreamFrame, StreamServer, encode_frame
-from speech_output import SpeechPolicy
+from speech_output import MAX_SPEECH_AGE_S, SpeechPolicy
 
 from smartcane.sensors.bno085 import Bno085Stream
 from smartcane.sensors.bno085_reports import MOTION_REPORTS
@@ -57,7 +57,14 @@ def run(config):
         intrinsics.matrix, intrinsics.distortion, IMAGE_SIZE, width_m=PLANNING_WIDTH_M
     )
     planner = WaypointPlanner(grid) if args.policy == "waypoint" else None
-    blank = np.full(grid.shape, UNKNOWN, dtype=np.uint8)
+    display_grid = GroundGrid(
+        intrinsics.matrix,
+        intrinsics.distortion,
+        IMAGE_SIZE,
+        width_m=PLANNING_WIDTH_M,
+        far_m=DISPLAY_FAR_M,
+    )
+    blank = np.full(display_grid.shape, UNKNOWN, dtype=np.uint8)
     record_tof = settings["record"] and settings["record_tof"]
 
     with ExitStack() as stack:
@@ -109,11 +116,12 @@ def run(config):
                 frame_ns, frame_id = -1, 0
                 speech_policy = SpeechPolicy()
                 speech = None
+                spoken_at = 0.0
                 speech_id = 0
                 while not args.seconds or time.monotonic() - start < args.seconds:
                     frame_ns, raw = camera.latest(after_ns=frame_ns)
                     extras = {} if time.monotonic() >= next_preview else None
-                    row, image, labels, lookup = process_frame(
+                    row, image, labels, _ = process_frame(
                         frame_ns,
                         raw,
                         imu,
@@ -124,17 +132,22 @@ def run(config):
                         tof=tof if tof_fusion else None,
                         extras=extras,
                         waypoint_planner=planner,
+                        display_grid=display_grid,
                     )
                     now = time.monotonic()
                     words = speech_policy.update(row, now)
                     if words:
                         speech_id += 1
+                        spoken_at = now
                         speech = {
                             "id": speech_id,
                             "text": words,
                             "decision": row["decision"],
                         }
-                    elif speech is not None and speech["decision"] != row["decision"]:
+                    elif speech is not None and (
+                        speech["decision"] != row["decision"]
+                        or now - spoken_at > MAX_SPEECH_AGE_S
+                    ):
                         speech = None
                     if recorder is not None:
                         recorder.decision(frame_id, row)
@@ -147,11 +160,11 @@ def run(config):
                             "preview_fps": settings["preview_fps"],
                             "decision": row["decision"],
                             "waypoint": extras.get("waypoint"),
-                            "speech": speech,
+                            "speech": dict(speech, age_s=now - spoken_at)
+                            if speech
+                            else None,
                         }
-                        bev = (
-                            blank if lookup is None else lookup.sample(labels, UNKNOWN)
-                        )
+                        bev = extras.get("display_bev", blank)
                         server.publish(
                             encode_frame(
                                 StreamFrame(metadata, image, labels, bev),

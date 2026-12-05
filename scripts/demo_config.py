@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/demo.toml"
+DISPLAY_FAR_M = 4.0
 
 
 def load_config(path):

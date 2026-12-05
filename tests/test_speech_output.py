@@ -4,7 +4,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from speech_output import SpeechOutput, SpeechPolicy, phrase_for  # noqa: E402
+from speech_output import (  # noqa: E402
+    SpeechOutput,
+    SpeechPolicy,
+    fresh_announcement,
+    phrase_for,
+)
 
 
 def feed(policy, decisions, start=0.0, step=0.1, **extra):
@@ -20,6 +25,25 @@ class PhraseTest(unittest.TestCase):
     def test_directions(self):
         self.assertEqual(phrase_for({"decision": "go left"}), "Left")
         self.assertIsNone(phrase_for({"decision": "unknown"}))
+
+    def test_direction_includes_selected_clear_distance(self):
+        self.assertEqual(
+            phrase_for({"decision": "go left", "waypoint_clear_m": 1.29}),
+            "Left. 1.2 meters clear",
+        )
+        self.assertEqual(
+            phrase_for({"decision": "go straight", "waypoint_clear_m": 1.0}),
+            "Straight. 1 meter clear",
+        )
+
+    def test_clear_distance_is_omitted_for_stop_or_missing_measurement(self):
+        self.assertEqual(
+            phrase_for({"decision": "stop", "waypoint_clear_m": 1.2}), "Stop"
+        )
+        self.assertEqual(
+            phrase_for({"decision": "go right", "waypoint_clear_m": float("nan")}),
+            "Right",
+        )
 
     def test_stop_with_tof_obstacle(self):
         row = {"decision": "stop", "tof_center": "obstacle 0.46 m"}
@@ -48,6 +72,16 @@ class PolicyTest(unittest.TestCase):
         said = feed(policy, ["go straight"] * 5 + ["go left"] * 5)
         self.assertEqual(said, ["Straight", "Left"])
 
+    def test_clearance_changes_do_not_repeat_the_same_direction(self):
+        policy = SpeechPolicy()
+        self.assertEqual(
+            feed(policy, ["go left"] * 4, waypoint_clear_m=1.2),
+            ["Left. 1.2 meters clear"],
+        )
+        self.assertEqual(
+            feed(policy, ["go left"] * 8, start=1.0, waypoint_clear_m=1.4), []
+        )
+
     def test_held_stop_repeats(self):
         policy = SpeechPolicy(stop_repeat_s=4.0)
         said = feed(policy, ["stop"] * 100)  # 10 s at 10 FPS
@@ -56,6 +90,15 @@ class PolicyTest(unittest.TestCase):
     def test_unknown_never_spoken(self):
         policy = SpeechPolicy()
         self.assertEqual(feed(policy, ["unknown"] * 20), [])
+
+
+class AnnouncementTest(unittest.TestCase):
+    def test_expiration_includes_time_spent_waiting_on_client(self):
+        event = {"id": 1, "text": "Left", "decision": "go left", "age_s": 2.75}
+        self.assertEqual(fresh_announcement(event, queued_s=0.20), event)
+        self.assertIsNone(fresh_announcement(event, queued_s=0.35))
+        self.assertIsNone(fresh_announcement(dict(event, age_s=float("nan"))))
+        self.assertIsNone(fresh_announcement(dict(event, decision=[])))
 
 
 class OutputTest(unittest.TestCase):

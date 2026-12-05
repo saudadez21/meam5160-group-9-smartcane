@@ -2,6 +2,7 @@
 """View and optionally record SmartCane frames on the local computer."""
 
 import csv
+import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from queue import Empty, Queue
@@ -12,7 +13,7 @@ import numpy as np
 from demo_config import demo_args
 from demo_render import BACKGROUND, CANVAS_SIZE, render
 from live_stream import MAX_MESSAGE, decode_frame
-from speech_output import SpeechOutput
+from speech_output import SpeechOutput, fresh_announcement
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
@@ -35,11 +36,21 @@ def receive(uri, stopped, pending):
                 open_timeout=3,
                 close_timeout=1,
             ) as connection:
+                first_frame = True
+                initial_speech_id = None
                 while not stopped.is_set():
                     connection.send("next")
                     message = connection.recv(timeout=2)
                     if message != "":
-                        publish(decode_frame(message))
+                        received_at = time.monotonic()
+                        frame = decode_frame(message)
+                        speech = fresh_announcement(frame.metadata.get("speech"))
+                        if first_frame:
+                            initial_speech_id = None if speech is None else speech["id"]
+                            first_frame = False
+                        if speech is None or speech["id"] == initial_speech_id:
+                            frame.metadata["speech"] = None
+                        publish((frame, received_at))
                     else:
                         publish(None)
         except (OSError, ValueError, cv2.error, WebSocketException) as exc:
@@ -150,12 +161,13 @@ def run(config):
                 ):
                     break
                 try:
-                    frame = pending.get_nowait()
+                    latest = pending.get_nowait()
                 except Empty:
                     continue
-                if frame is None:
+                if latest is None:
                     cv2.imshow(WINDOW, blank)
                     continue
+                frame, received_at = latest
                 identity = (frame.metadata["session_id"], frame.metadata["frame_id"])
                 if identity == last_frame:
                     continue
@@ -164,7 +176,11 @@ def run(config):
                 cv2.imshow(WINDOW, canvas)
                 if settings["record"]:
                     recorder.write(canvas, frame.metadata)
-                if speaking and (speech := frame.metadata.get("speech")):
+                if speaking and (
+                    speech := fresh_announcement(
+                        frame.metadata.get("speech"), time.monotonic() - received_at
+                    )
+                ):
                     identity = (frame.metadata["session_id"], speech["id"])
                     if identity != last_spoken:
                         try:

@@ -9,20 +9,22 @@ from threading import Condition, Thread
 
 import cv2
 import numpy as np
+from demo_config import DISPLAY_FAR_M
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
-from smartcane.vision.bev import GRID_CELL_M, GRID_FAR_M, GRID_NEAR_M
+from smartcane.vision.bev import GRID_CELL_M, GRID_FAR_M, GRID_NEAR_M, UNKNOWN
 from smartcane.vision.segmentation_common import MODEL_SIZE
 from smartcane.vision.waypoint import PLANNING_WIDTH_M
 
-VERSION = 1
+VERSION = 2
 MAX_MESSAGE = 1024 * 1024
 LABEL_SHAPE = MODEL_SIZE[::-1]
 BEV_SHAPE = (
-    round((GRID_FAR_M - GRID_NEAR_M) / GRID_CELL_M),
+    round((DISPLAY_FAR_M - GRID_NEAR_M) / GRID_CELL_M),
     round(PLANNING_WIDTH_M / GRID_CELL_M),
 )
+LEGACY_BEV_SHAPE = (round((GRID_FAR_M - GRID_NEAR_M) / GRID_CELL_M), BEV_SHAPE[1])
 SESSION_ID = re.compile(r"[0-9]{8}T[0-9]{6}\.[0-9]{6}Z", re.ASCII)
 HEADER = struct.Struct("!III")
 
@@ -36,6 +38,8 @@ class StreamFrame:
 
 
 def encode_frame(frame, quality):
+    if frame.bev.shape != BEV_SHAPE:
+        raise ValueError("Unexpected display BEV shape")
     ok, jpeg = cv2.imencode(".jpg", frame.image, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
         raise RuntimeError("Could not encode the display camera frame")
@@ -60,14 +64,14 @@ def decode_frame(message):
     jpeg_start = HEADER.size + meta_size
     label_start = jpeg_start + jpeg_size
     bev_start = label_start + label_size
-    if (
-        not all((meta_size, jpeg_size, label_size))
-        or len(message) - bev_start != BEV_SHAPE[0] * BEV_SHAPE[1]
-    ):
+    if not all((meta_size, jpeg_size, label_size)) or bev_start >= len(message):
         raise ValueError("Invalid frame payload lengths")
     meta = json.loads(message[HEADER.size : jpeg_start])
-    if not isinstance(meta, dict) or meta.get("version") != VERSION:
+    if not isinstance(meta, dict) or meta.get("version") not in (1, VERSION):
         raise ValueError("Unsupported frame metadata version")
+    bev_shape = BEV_SHAPE if meta["version"] == VERSION else LEGACY_BEV_SHAPE
+    if len(message) - bev_start != bev_shape[0] * bev_shape[1]:
+        raise ValueError("Unexpected display BEV size")
     session = meta.get("session_id")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         raise ValueError("Invalid session ID")
@@ -99,11 +103,16 @@ def decode_frame(message):
     )
     if image is None or image.shape[:2] != LABEL_SHAPE:
         raise ValueError("Unexpected display image size")
+    bev = np.frombuffer(message, np.uint8, offset=bev_start).reshape(bev_shape)
+    if bev_shape != BEV_SHAPE:
+        padded = np.full(BEV_SHAPE, UNKNOWN, dtype=np.uint8)
+        padded[-bev_shape[0] :] = bev
+        bev = padded
     return StreamFrame(
         meta,
         image,
         np.frombuffer(labels, np.uint8).reshape(LABEL_SHAPE),
-        np.frombuffer(message, np.uint8, offset=bev_start).reshape(BEV_SHAPE),
+        bev,
     )
 
 
