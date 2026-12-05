@@ -88,10 +88,17 @@ scripts/connect_airpods.sh
 
 ## Live CPU segmentation and BEV
 
+The live runners load [config/live_cpu.toml](config/live_cpu.toml) or
+[config/live_npu.toml](config/live_npu.toml). Use `--config FILE` to load a TOML
+file that overrides the selected runner's defaults. Command-line options take
+precedence. For example, `--no-tof` disables `tof = true` for one run.
+TOML keys use underscores, and relative model, library, calibration, and log
+paths in TOML are resolved from the repository root.
+
 On the Cubie, run from the repository root:
 
 ```sh
-uv run --locked --extra cpu --extra imu python scripts/cane_live_cpu.py --camera /dev/video0 --view 8080
+uv run --locked --extra cpu --extra imu python scripts/cane_live_cpu.py --view 8080
 ```
 
 Open the printed URL to see the segmentation overlay and ground grid. Add `--bev-image` to check the projection against tape marks on the floor. Use `--log /tmp/smartcane-live.csv` to save frame timing and pose measurements to a new file.
@@ -131,9 +138,16 @@ Start the live preview from the repository root using the compiled library.
 VIPLITE_DIR="$PWD/third_party/viplite"
 
 LD_LIBRARY_PATH="$VIPLITE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  uv run --locked --extra imu python scripts/cane_live_npu.py \
-  --library "$VIPLITE_DIR/smartcane-viplite.so" \
-  --camera /dev/video0 --view 8080
+  uv run --locked --extra imu python scripts/cane_live_npu.py --view 8080
+```
+
+For repeated demo runs, save these settings in a TOML file and pass just
+`--config FILE` to the NPU runner.
+
+```toml
+view = 8080
+policy = "waypoint"
+tof = true
 ```
 
 The NPU runner expects a three-class PP-LiteSeg model with signed INT8 input and output tensors of shape `1 x 3 x 352 x 640`. Export for A733 with preprocessing outside the graph. The runner reads input quantization parameters from the model and applies the same RGB normalization used by the CPU runner.

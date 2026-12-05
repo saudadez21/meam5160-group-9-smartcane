@@ -1,0 +1,14 @@
+camera = "/dev/video0"
+model = "models/cane_ppliteseg_640x352.onnx"
+threads = 4
+intrinsics = "results/calibration/camera_intrinsics.npz"
+mount = "results/calibration/camera_imu.npz"
+
+policy = "lanes"
+threshold = 0.5
+tof = false
+speak = false
+
+# Enable the browser preview or CSV logging by setting these options.
+# view = 8080
+# log = "/tmp/smartcane-live.csv"

@@ -1,8 +1,6 @@
 """Run frame-aligned semantic segmentation and BEV on the Cubie."""
 
-import argparse
 import csv
-import math
 import sys
 import time
 from contextlib import ExitStack
@@ -12,8 +10,9 @@ import cv2
 import numpy as np
 from calibration_common import IMAGE_SIZE
 from calibration_web import preview_server
-from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH, load_intrinsics
-from cubie_io import DEVICE, CameraFrames, add_imu_args, imu_stream
+from camera_imu_geometry import load_intrinsics
+from cubie_io import CameraFrames, imu_stream
+from live_config import parse_live_args
 from live_preview import TOF_MAX_FRAME_GAP_NS, LivePreview, ToFPreview
 from serial_output import SerialOutput, decision_line
 from speech_output import SpeechOutput, SpeechPolicy
@@ -51,10 +50,6 @@ TOF_COLORS = {
     "obstacle": (0, 0, 255),
     "drop": (255, 120, 0),
 }
-
-MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
-CPU_MODEL_PATH = MODELS_DIR / "cane_ppliteseg_640x352.onnx"
-NPU_MODEL_PATH = MODELS_DIR / "cane_ppliteseg_640x352_night_pcq_a733.nb"
 
 
 def waypoint_overlay(planner, plan):
@@ -273,83 +268,9 @@ def print_frame(number, row):
 
 
 def main(backend):
-    parser = argparse.ArgumentParser(
-        description=f"Run {backend} segmentation and frame-aligned BEV on the Cubie."
-    )
-    parser.add_argument(
-        "--camera", default=str(DEVICE), help="camera index or Linux device path"
-    )
-    if backend == "CPU":
-        parser.add_argument("--model", type=Path, default=CPU_MODEL_PATH)
-        parser.add_argument(
-            "--threads", type=int, default=4, help="ONNX Runtime CPU threads"
-        )
-    else:
-        parser.add_argument(
-            "--model",
-            type=Path,
-            default=NPU_MODEL_PATH,
-            help=f"A733 .nb model (default: {NPU_MODEL_PATH.name})",
-        )
-        parser.add_argument(
-            "--library", type=Path, required=True, help="SmartCane VIPLite library"
-        )
-    parser.add_argument("--intrinsics", type=Path, default=INTRINSICS_PATH)
-    parser.add_argument("--mount", type=Path, default=EXTRINSICS_PATH)
-    parser.add_argument("--seconds", type=float, default=0, help="0 runs until Ctrl+C")
-    parser.add_argument(
-        "--policy",
-        choices=("lanes", "waypoint"),
-        default="lanes",
-        help="choose between lane scores and five candidate paths (default: lanes)",
-    )
-    parser.add_argument(
-        "--threshold",
-        type=float,
-        default=0.5,
-        help="walkable fraction required for the lanes policy",
-    )
-    parser.add_argument(
-        "--view", type=int, metavar="PORT", help="serve a browser preview"
-    )
-    parser.add_argument(
-        "--host", default="0.0.0.0", help="IPv4 address for the browser preview"
-    )
-    parser.add_argument(
-        "--bev-image",
-        action="store_true",
-        help="display projected RGB for checking floor marks",
-    )
-    parser.add_argument(
-        "--tof",
-        action="store_true",
-        help="read the ToF and use confirmed hazards in the decision and preview",
-    )
-    parser.add_argument("--tof-bus", default="/dev/i2c-7", help="ToF I2C device")
-    parser.add_argument("--log", type=Path, help="write metrics to this new CSV file")
-    parser.add_argument(
-        "--serial",
-        metavar="DEVICE",
-        help="also send each decision as a text line to this serial port",
-    )
-    parser.add_argument("--baud", type=int, default=115200, help="serial baud rate")
-    parser.add_argument(
-        "--speak",
-        action="store_true",
-        help="speak decision changes on the default audio output (espeak-ng)",
-    )
-    add_imu_args(parser)
-    args = parser.parse_args()
+    args = parse_live_args(backend)
     if sys.platform != "linux":
-        parser.error("Live BEV requires the Cubie Linux SPI IMU")
-    if backend == "CPU" and args.threads < 1:
-        parser.error("--threads must be positive")
-    if not math.isfinite(args.seconds) or args.seconds < 0:
-        parser.error("--seconds must be nonnegative")
-    if not 0 < args.threshold <= 1:
-        parser.error("--threshold must be greater than 0 and at most 1")
-    if args.view is not None and not 0 <= args.view <= 65535:
-        parser.error("--view must be a port between 0 and 65535")
+        raise SystemExit("Live BEV requires the Cubie Linux SPI IMU")
     try:
         intrinsics = load_intrinsics(args.intrinsics)
         mount = MountCalibration.load(args.mount, intrinsics.digest)

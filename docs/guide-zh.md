@@ -90,6 +90,11 @@ ssh-copy-id Radxa_MEAM_5160
 
 ## 4. 日常启动
 
+CPU 和 NPU 分别读取 [live_cpu.toml](../config/live_cpu.toml) 和
+[live_npu.toml](../config/live_npu.toml)。可以用 `--config FILE` 加载自己的
+TOML，覆盖默认设置。命令行参数优先，例如 `--no-tof` 可以临时关闭 ToF。
+TOML 里模型、库、标定文件和日志的相对路径都从仓库根目录计算。
+
 ### 4.1 启动脚本（推荐）
 
 在板子上存一个脚本，以后只打一个短命令，不怕长命令粘贴出错。整段一次粘贴：
