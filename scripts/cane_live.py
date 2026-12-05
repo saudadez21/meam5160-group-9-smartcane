@@ -426,10 +426,14 @@ def main(backend):
                 print_frame(count, row)
                 if serial is not None:
                     serial.send(decision_line(count, row))
-                if speech is not None:
+                # One phrase decision feeds both the earbuds (--speak) and the page,
+                # which can say it on the viewing computer.
+                if speech is not None or viewer is not None:
                     words = speech_policy.update(row, time.monotonic())
-                    if words:
+                    if words and speech is not None:
                         speech.say(words, interrupt=row["decision"] == "stop")
+                    if words and viewer is not None:
+                        viewer.announce(words)
                 count += 1
     except KeyboardInterrupt:
         pass

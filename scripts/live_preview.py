@@ -114,7 +114,19 @@ class LivePreview:
         # so the page can draw paths over it.
         self.bev_frame = bev_frame
         self.frames = deque(maxlen=4)
+        # The latest spoken phrase, so the page can say it on the viewing computer too.
+        self.spoken = None
+        self.spoken_count = 0
         self.lock = Lock()
+
+    def announce(self, text):
+        with self.lock:
+            self.spoken_count += 1
+            self.spoken = {
+                "id": self.spoken_count,
+                "text": text,
+                "at_ns": time.monotonic_ns(),
+            }
 
     def publish(self, sequence, image, row, waypoint=None):
         ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 65])
@@ -131,6 +143,13 @@ class LivePreview:
                 status = dict(row, sequence=sequence)
                 if waypoint is not None:
                     status["waypoint"] = waypoint
+            if self.spoken is not None:
+                age_s = (time.monotonic_ns() - self.spoken["at_ns"]) / 1e9
+                status["spoken"] = {
+                    "id": self.spoken["id"],
+                    "text": self.spoken["text"],
+                    "age_s": round(age_s, 1),
+                }
         if self.bev_frame is not None:
             status["bev_frame"] = self.bev_frame
         if self.tof is not None:
