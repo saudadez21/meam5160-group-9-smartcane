@@ -11,16 +11,27 @@
   main { max-width: 1000px; padding: clamp(12px, 4vw, 32px); margin: auto; }
   h1 { font-size: clamp(22px, 4vw, 32px); margin: 0 0 10px; }
   .panels { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; color: #c3ccd6; margin-bottom: 6px; }
-  .image { aspect-ratio: 960 / 352; background: #202932; border-radius: 8px; overflow: hidden; }
+  .image { position: relative; aspect-ratio: 960 / 352; background: #202932; border-radius: 8px; overflow: hidden; }
   img { display: block; width: 100%; }
+  #paths-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .status { font-weight: 670; font-size: 18px; margin-bottom: 4px; }
   p { margin-top: 12px; }
   .muted { color: #b8c3ce; font-size: 14px; }
   .legend { display: flex; flex-wrap: wrap; gap: 14px; }
   .chip { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
-  .tof { margin-top: 24px; }
-  .tof h2 { font-size: 19px; margin: 0 0 4px; }
-  .tof p { margin: 0 0 8px; }
+  .line { display: inline-block; width: 18px; height: 0; border-top: 3px solid; margin-right: 5px; vertical-align: middle; }
+  .waypoint, .tof { margin-top: 24px; }
+  .waypoint h2, .tof h2 { font-size: 19px; margin: 0 0 4px; }
+  .waypoint p, .tof p { margin: 0 0 8px; }
+  .path-table { width: 100%; max-width: 560px; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .path-table th, .path-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #2a343e; }
+  .path-table th { color: #b8c3ce; font-weight: 600; font-size: 13px; }
+  .path-table tr.selected td { background: #173a2a; color: #d7fbe7; font-weight: 650; }
+  .bar { display: inline-block; height: 8px; border-radius: 4px; background: #86efac; vertical-align: middle; margin-right: 8px; }
+  .tag { font-size: 13px; padding: 2px 8px; border-radius: 999px; background: #26313b; }
+  .tag.blocked { background: #4b1f24; color: #ffc9cd; }
+  .tag.coverage { background: #3b3320; color: #ffe3a3; }
+  .tag.ok { background: #1d3b2e; color: #c7f5dc; }
   .tof-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; max-width: 440px; }
   .tof-cell {
     display: grid; place-items: center; min-height: clamp(25px, 6vw, 38px);
@@ -35,7 +46,10 @@
 <main>
   <h1>SmartCane live BEV</h1>
   <div class="panels"><span>Camera segmentation</span><span>Ground view</span></div>
-  <div class="image"><img id="preview" alt="Live segmentation and bird's-eye view"></div>
+  <div class="image">
+    <img id="preview" alt="Live segmentation and bird's-eye view">
+    <canvas id="paths-canvas" aria-hidden="true"></canvas>
+  </div>
   <p id="status" class="status">Waiting for the first frame...</p>
   <p id="metrics" class="muted"></p>
   <div class="legend muted">
@@ -44,6 +58,22 @@
     <span><i class="chip" style="background:#ff0000"></i>Obstacle</span>
     <span><i class="chip" style="background:#323232"></i>Unknown</span>
   </div>
+  <section id="waypoint-panel" class="waypoint" hidden>
+    <h2>Five candidate paths</h2>
+    <p class="muted">Each path is 2 m long and 0.56 m wide. A path needs at least <span id="min-clear">0.8</span> m of continuous walkable ground; the straightest path within 0.10 m of the longest wins.</p>
+    <div class="legend muted" style="margin-bottom:10px">
+      <span><i class="line" style="border-color:#22c55e"></i>Selected</span>
+      <span><i class="line" style="border-color:#86efac"></i>Long enough</span>
+      <span><i class="line" style="border-color:#fbbf24"></i>Too short</span>
+      <span><i class="line" style="border-color:#94a3b8;border-top-style:dashed"></i>Not observed</span>
+      <span style="color:#f87171">&#x2715; Blocked</span>
+    </div>
+    <table class="path-table">
+      <thead><tr><th>Path</th><th>Clear ahead</th><th>Status</th></tr></thead>
+      <tbody id="path-rows"></tbody>
+    </table>
+  </section>
+  <p id="waypoint-hint" class="muted" hidden>Start the live runner with <code>--policy waypoint</code> to see the five candidate paths.</p>
   <section id="tof-panel" class="tof" hidden>
     <h2>ToF distances</h2>
     <p class="muted">Grid aligned to the camera view.</p>
@@ -53,10 +83,16 @@
 </main>
 <script>
   const preview = document.getElementById('preview');
+  const canvas = document.getElementById('paths-canvas');
   const status = document.getElementById('status');
   const metrics = document.getElementById('metrics');
   const tofPanel = document.getElementById('tof-panel');
   const tofStatus = document.getElementById('tof-status');
+  const waypointPanel = document.getElementById('waypoint-panel');
+  const waypointHint = document.getElementById('waypoint-hint');
+  const pathRows = document.getElementById('path-rows');
+  const PATH_NAMES = ['Hard left', 'Left', 'Straight', 'Right', 'Hard right'];
+  const PATH_LABELS = ['L2', 'L1', 'S', 'R1', 'R2'];
   const tofCells = Array.from({length: 64}, () => {
     const cell = document.createElement('span');
     cell.className = 'tof-cell';
@@ -65,7 +101,8 @@
   document.getElementById('tof-grid').append(...tofCells);
   let sequence = null;
   let imageURL = null;
-  const value = (number, digits) => number === null ? '-' : number.toFixed(digits);
+  let lastState = null;
+  const value = (number, digits) => number === null || number === undefined ? '-' : number.toFixed(digits);
 
   function renderToF(sample) {
     tofPanel.hidden = !sample;
@@ -77,7 +114,7 @@
       disconnected: 'ToF preview interrupted.',
       error: `ToF unavailable. ${sample.message}`,
     };
-    tofStatus.textContent = ready ? 'Millimeters  |  ? Tentative  |  -- Unknown' : messages[sample.state];
+    tofStatus.textContent = ready ? `${sample.valid_zones}/64 reliable  |  Millimeters  |  ? Tentative  |  -- Unknown` : messages[sample.state];
     tofCells.forEach((cell, index) => {
       const row = Math.floor(index / 8);
       const column = index % 8;
@@ -87,6 +124,116 @@
       cell.classList.toggle('valid', distance !== null && !tentative);
       cell.classList.toggle('tentative', tentative);
     });
+  }
+
+  function pathColor(waypoint, index, path) {
+    if (index === waypoint.selected) return '#22c55e';
+    return path.clear_m >= waypoint.min_clear_m - 1e-9 ? '#86efac' : '#fbbf24';
+  }
+
+  // Draw the five arcs over the ground view part of the stitched preview image.
+  function drawPaths(state) {
+    const rect = canvas.getBoundingClientRect();
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * scale);
+    canvas.height = Math.round(rect.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    const waypoint = state && state.waypoint;
+    const frame = state && state.bev_frame;
+    if (!waypoint || !frame || state.pose_status !== 'matched') return;
+    const x0 = rect.width * frame.left;
+    const w = rect.width * frame.width;
+    const h = rect.height;
+    const toPixel = ([x, y]) => [
+      x0 + (x - frame.x_min_m) / (frame.x_max_m - frame.x_min_m) * w,
+      (frame.far_m - y) / (frame.far_m - frame.near_m) * h,
+    ];
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, 0, w, h);
+    ctx.clip();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const order = waypoint.paths.map((_, i) => i).filter(i => i !== waypoint.selected);
+    if (waypoint.selected !== null) order.push(waypoint.selected);  // selected on top
+    for (const index of order) {
+      const path = waypoint.paths[index];
+      const points = path.points;
+      const step = 2.0 / (points.length - 1);
+      const at = station => points[Math.min(points.length - 1, Math.max(0, Math.round(station / step)))];
+      const stroke = (from, to) => {
+        ctx.beginPath();
+        points.forEach((point, i) => {
+          const s = i * step;
+          if (s < from - 1e-6 || s > to + 1e-6) return;
+          const [px, py] = toPixel(point);
+          if (ctx.__started) ctx.lineTo(px, py); else { ctx.moveTo(px, py); ctx.__started = true; }
+        });
+        ctx.__started = false;
+        ctx.stroke();
+      };
+      // whole arc, dashed: not (yet) observed as walkable
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.75)';
+      ctx.lineWidth = 1.5;
+      stroke(0, 2.0);
+      ctx.setLineDash([]);
+      if (path.start_m !== null && path.end_m !== null) {
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.lineWidth = index === waypoint.selected ? 8 : 6;
+        stroke(path.start_m, path.end_m);
+        ctx.strokeStyle = pathColor(waypoint, index, path);
+        ctx.lineWidth = index === waypoint.selected ? 5 : 3;
+        stroke(path.start_m, path.end_m);
+      }
+      if (path.limit === 'blocked' && path.end_m !== null) {
+        const [bx, by] = toPixel(at(path.end_m + step));
+        ctx.strokeStyle = '#f87171';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(bx - 6, by - 6); ctx.lineTo(bx + 6, by + 6);
+        ctx.moveTo(bx + 6, by - 6); ctx.lineTo(bx - 6, by + 6);
+        ctx.stroke();
+      }
+      const [lx, ly] = toPixel(points[points.length - 1]);
+      ctx.font = `${index === waypoint.selected ? 700 : 500} 12px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.fillRect(lx - 11, ly - 2, 22, 16);
+      ctx.fillStyle = index === waypoint.selected ? '#bbf7d0' : '#e2e8f0';
+      ctx.fillText(PATH_LABELS[index], lx, ly + 10);
+    }
+    ctx.restore();
+  }
+
+  function renderPaths(state) {
+    const waypoint = state.waypoint;
+    waypointPanel.hidden = !waypoint;
+    waypointHint.hidden = !!waypoint || state.sequence === null;
+    if (!waypoint) return;
+    document.getElementById('min-clear').textContent = waypoint.min_clear_m.toFixed(1);
+    const limits = {end: 'Clear to 2 m', blocked: 'Blocked', coverage: 'Out of view'};
+    pathRows.replaceChildren(...waypoint.paths.map((path, index) => {
+      const row = document.createElement('tr');
+      if (index === waypoint.selected) row.className = 'selected';
+      const name = document.createElement('td');
+      name.textContent = `${PATH_LABELS[index]}  ${PATH_NAMES[index]}${index === waypoint.selected ? '  ✔' : ''}`;
+      const clear = document.createElement('td');
+      const bar = document.createElement('span');
+      bar.className = 'bar';
+      bar.style.width = `${Math.round(path.clear_m / 2.0 * 90)}px`;
+      bar.style.background = pathColor(waypoint, index, path);
+      clear.append(bar, `${path.clear_m.toFixed(2)} m`);
+      const tag = document.createElement('td');
+      const chip = document.createElement('span');
+      chip.className = `tag ${path.limit === 'end' ? 'ok' : path.limit}`;
+      chip.textContent = limits[path.limit] || path.limit;
+      tag.append(chip);
+      row.append(name, clear, tag);
+      return row;
+    }));
   }
 
   async function refresh() {
@@ -104,11 +251,17 @@
         if (imageURL) URL.revokeObjectURL(imageURL);
         imageURL = nextURL;
         sequence = state.sequence;
+        lastState = state;
         status.textContent = state.pose_status === 'matched' ? state.decision : `BEV unknown: ${state.pose_status}`;
+        const fusion = state.tof_frames == null ? '' :
+          ` | Camera only ${state.camera_decision} | ToF L/C/R ${state.tof_left ?? 'unknown'} / ` +
+          `${state.tof_center ?? 'unknown'} / ${state.tof_right ?? 'unknown'}`;
         metrics.textContent = `Pitch ${value(state.pitch_deg, 1)} deg | roll ${value(state.roll_deg, 1)} deg | ` +
           `height ${value(state.height_m, 2)} m | IMU match ${value(state.imu_nearest_ms, 1)} ms | ` +
           `inference ${value(state.infer_ms, 0)} ms | L/C/R ${value(state.left, 2)} / ` +
-          `${value(state.center, 2)} / ${value(state.right, 2)}`;
+          `${value(state.center, 2)} / ${value(state.right, 2)}` + fusion;
+        renderPaths(state);
+        drawPaths(state);
       }
     } catch {
       sequence = null;
@@ -118,6 +271,7 @@
     }
     setTimeout(refresh, 1000);
   }
+  new ResizeObserver(() => drawPaths(lastState)).observe(canvas);
   refresh();
 </script>
 </body>

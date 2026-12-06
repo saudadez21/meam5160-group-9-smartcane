@@ -153,7 +153,9 @@ def preview_hosts(bind_address):
 
 @contextmanager
 def preview_server(session, host, port, page, interval, *, allow_save=True):
-    prefix = f"/{secrets.token_urlsafe(12)}/"
+    # Pages that can write files on the board keep a secret URL; view-only
+    # previews (live run, ToF previews) are served at "/" for convenience.
+    prefix = f"/{secrets.token_urlsafe(12)}/" if allow_save else "/"
     with ThreadingHTTPServer(
         (host, port),
         make_handler(session, prefix, page, interval, allow_save=allow_save),

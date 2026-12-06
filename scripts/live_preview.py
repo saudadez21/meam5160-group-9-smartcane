@@ -11,18 +11,28 @@ from smartcane.sensors.vl53l8cx import VL53L8CX
 from smartcane.vision.tof_projection import camera_order
 
 TOF_MAX_FRAME_GAP_NS = 150_000_000
+# The sensor drops out on power dips or loose wires: start it again after a pause,
+# and treat a long silence (no frame though ranging) as a dropout too.
+TOF_RECONNECT_DELAY_S = 1.0
+TOF_STALL_NS = 2_000_000_000
 
 
 class ToFPreview:
-    """Read ToF independently of the frame processing and preview requests."""
+    """Read ToF independently of the frame processing and preview requests.
 
-    def __init__(self, bus):
+    If the sensor fails or goes silent, it is closed and started again until the
+    preview stops; while it is down, `recent_frames()` is empty, so the live
+    decision falls back to the camera alone."""
+
+    def __init__(self, bus, *, on_frame=None):
         self.bus = bus
+        self.on_frame = on_frame
         self.lock = Lock()
         self.stopped = Event()
         self.thread = Thread(target=self.read, daemon=True)
         self.frames = deque(maxlen=16)
         self.error = None
+        self.reconnects = 0
 
     def __enter__(self):
         self.thread.start()
@@ -33,17 +43,29 @@ class ToFPreview:
         self.thread.join()
 
     def read(self):
-        try:
-            with VL53L8CX(bus=self.bus) as sensor:
-                sensor.start()
-                while not self.stopped.is_set():
-                    frame = sensor.read_frame(timeout_ms=250)
-                    if frame is not None:
-                        with self.lock:
-                            self.frames.append(frame)
-        except (OSError, RuntimeError, ValueError) as exc:
-            with self.lock:
-                self.error = str(exc)
+        while not self.stopped.is_set():
+            try:
+                with VL53L8CX(bus=self.bus) as sensor:
+                    sensor.start()
+                    with self.lock:
+                        self.error = None
+                    last = time.monotonic_ns()
+                    while not self.stopped.is_set():
+                        frame = sensor.read_frame(timeout_ms=250)
+                        now = time.monotonic_ns()
+                        if frame is not None:
+                            last = now
+                            if self.on_frame is not None:
+                                self.on_frame(frame)
+                            with self.lock:
+                                self.frames.append(frame)
+                        elif now - last > TOF_STALL_NS:
+                            raise RuntimeError("No ToF frame for 2 s")
+            except (OSError, RuntimeError, ValueError) as exc:
+                with self.lock:
+                    self.error = str(exc)
+                    self.reconnects += 1
+                self.stopped.wait(TOF_RECONNECT_DELAY_S)
 
     def frame_at(self, frame_ns):
         with self.lock:
@@ -58,6 +80,11 @@ class ToFPreview:
             return None
         return frame
 
+    def recent_frames(self):
+        """A copy of the buffered frames (about 1.6 s at 10 Hz), oldest first."""
+        with self.lock:
+            return [] if self.error is not None else list(self.frames)
+
     def snapshot(self):
         with self.lock:
             frame = self.frames[-1] if self.frames else None
@@ -66,39 +93,49 @@ class ToFPreview:
     def status(self):
         frame, error = self.snapshot()
         if error is not None:
-            return {"state": "error", "message": error}
+            message = f"{error} (reconnecting, attempt {self.reconnects})"
+            return {"state": "error", "message": message}
         if frame is None:
             return {"state": "waiting"}
         if time.monotonic_ns() - frame.timestamp_ns > 1_000_000_000:
             return {"state": "stale"}
+        valid = frame.valid_mask
         tentative = frame.tentative_mask
-        distances = np.where(frame.valid_mask | tentative, frame.distance_mm, None)
+        distances = np.where(valid | tentative, frame.distance_mm, None)
         return {
             "state": "ready",
+            "valid_zones": int(np.count_nonzero(valid)),
             "distances_mm": camera_order(distances).tolist(),
             "tentative": camera_order(tentative).tolist(),
         }
 
 
 class LivePreview:
-    def __init__(self, tof=None):
+    def __init__(self, tof=None, bev_frame=None):
         self.tof = tof
+        # Where the ground view sits in the preview image and the ground area it covers,
+        # so the page can draw paths over it.
+        self.bev_frame = bev_frame
         self.frames = deque(maxlen=4)
         self.lock = Lock()
 
-    def publish(self, sequence, image, row):
+    def publish(self, sequence, image, row, waypoint=None):
         ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 65])
         if not ok:
             raise RuntimeError("Could not encode live preview")
         with self.lock:
-            self.frames.append((sequence, encoded.tobytes(), row))
+            self.frames.append((sequence, encoded.tobytes(), row, waypoint))
 
     def status(self):
         with self.lock:
             status = {"sequence": None}
             if self.frames:
-                sequence, _, row = self.frames[-1]
+                sequence, _, row, waypoint = self.frames[-1]
                 status = dict(row, sequence=sequence)
+                if waypoint is not None:
+                    status["waypoint"] = waypoint
+        if self.bev_frame is not None:
+            status["bev_frame"] = self.bev_frame
         if self.tof is not None:
             status["tof"] = self.tof.status()
         return status
@@ -106,5 +143,5 @@ class LivePreview:
     def jpeg(self, sequence):
         with self.lock:
             return next(
-                (jpeg for number, jpeg, _ in self.frames if number == sequence), None
+                (jpeg for number, jpeg, *_ in self.frames if number == sequence), None
             )

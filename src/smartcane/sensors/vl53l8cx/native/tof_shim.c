@@ -15,6 +15,7 @@ struct tof_device {
     int last_status;
     int initialized;
     int ranging;
+    int read_transport_failed;
 };
 
 static int set_error(tof_device *d, const char *step, int status) {
@@ -28,6 +29,10 @@ static int good(tof_device *d) {
     d->last_step[0] = '\0';
     d->last_status = 0;
     return 0;
+}
+static int set_read_error(tof_device *d, const char *step, int status) {
+    d->read_transport_failed = d->cfg.platform.transfer_failed;
+    return set_error(d, step, status);
 }
 static int msleep(unsigned ms) {
     struct timespec t = {(time_t)(ms/1000u), (long)(ms%1000u)*1000000l};
@@ -81,16 +86,18 @@ int tof_start(tof_device *d, unsigned hz) {
 }
 int tof_read(tof_device *d, tof_frame *dst, unsigned timeout_ms) {
     if (!d || !dst || !d->ranging) return -1;
+    d->cfg.platform.transfer_failed = 0;
     uint64_t start = monotonic_ns();
     const uint64_t deadline = start + (uint64_t)timeout_ms * 1000000ull;
     for (;;) {
         uint8_t ready = 0;
         uint8_t s = vl53l8cx_check_data_ready(&d->cfg, &ready);
-        if (s) return set_error(d, "check_data_ready", s);
+        if (s) return set_read_error(d, "check_data_ready", s);
+        d->read_transport_failed = 0;
         if (ready) {
             memset(&d->result, 0, sizeof(d->result));
             s = vl53l8cx_get_ranging_data(&d->cfg, &d->result);
-            if (s) return set_error(d, "get_ranging_data", s);
+            if (s) return set_read_error(d, "get_ranging_data", s);
             memset(dst, 0, sizeof(*dst));
             memcpy(dst->distance_mm, d->result.distance_mm, sizeof(dst->distance_mm));
             memcpy(dst->target_status, d->result.target_status, sizeof(dst->target_status));
@@ -115,7 +122,8 @@ int tof_stop(tof_device *d) {
 }
 void tof_close(tof_device *d) {
     if (!d) return;
-    if (d->ranging) (void)tof_stop(d);
+    /* A failed transport can leave the ULD polling a stop request for seconds. */
+    if (d->ranging && !d->read_transport_failed) (void)tof_stop(d);
     vl53l8cx_linux_close(&d->cfg.platform);
     free(d);
 }

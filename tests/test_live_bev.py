@@ -63,6 +63,53 @@ class ToFPreviewTest(unittest.TestCase):
         self.assertEqual(frame.distance_mm[0, 0], 230)
         self.assertEqual(frame.target_status[7, 7], 5)
 
+    def test_reconnects_after_a_failure_and_clears_the_error(self):
+        frame = Mock(timestamp_ns=1)
+        tof = ToFPreview("/dev/i2c-7")
+
+        def read_frame(timeout_ms):
+            tof.stopped.set()  # one frame, then end the test
+            return frame
+
+        good = Mock()
+        good.__enter__ = Mock(return_value=good)
+        good.__exit__ = Mock(return_value=False)
+        good.read_frame.side_effect = read_frame
+        bad = Mock()
+        bad.__enter__ = Mock(return_value=bad)
+        bad.__exit__ = Mock(return_value=False)
+        bad.start.side_effect = RuntimeError("is_alive failed")
+        with (
+            patch("live_preview.VL53L8CX", side_effect=[bad, good]),
+            patch("live_preview.TOF_RECONNECT_DELAY_S", 0),
+        ):
+            tof.read()
+        self.assertEqual(tof.reconnects, 1)
+        self.assertIsNone(tof.error)
+        self.assertEqual(tof.recent_frames(), [frame])
+
+    def test_silent_sensor_counts_as_a_dropout(self):
+        silent = Mock()
+        silent.__enter__ = Mock(return_value=silent)
+        silent.__exit__ = Mock(return_value=False)
+        silent.read_frame.return_value = None
+        tof = ToFPreview("/dev/i2c-7")
+        clock = iter(range(0, 10**10, 10**9))  # 1 s per call
+
+        def stop_after_retry(_delay):
+            tof.stopped.set()
+
+        with (
+            patch("live_preview.VL53L8CX", return_value=silent),
+            patch("live_preview.time.monotonic_ns", side_effect=lambda: next(clock)),
+            patch.object(tof.stopped, "wait", side_effect=stop_after_retry),
+        ):
+            tof.read()
+        self.assertEqual(tof.reconnects, 1)
+        self.assertIn("No ToF frame", tof.error)
+        self.assertEqual(tof.recent_frames(), [])
+        self.assertIn("reconnecting", tof.status()["message"])
+
     def test_stale_frames_are_hidden(self):
         tof = ToFPreview("/dev/i2c-7")
         self.assertEqual(tof.status(), {"state": "waiting"})
@@ -216,6 +263,32 @@ class LiveProjectionTest(unittest.TestCase):
         _, tensor = preprocess(image)
         self.assertEqual(tensor.shape, (1, 3, 352, 640))
         np.testing.assert_array_equal(tensor[0, :, 0, 0], [-1, -1, 1])
+
+    def test_farther_display_grid_keeps_the_decision_grid(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        imu, segmenter = Mock(), Mock()
+        imu.orientation_at.return_value = FrameOrientation(self.q, 0, 0)
+        labels = np.zeros(MODEL_SIZE[::-1], dtype=np.uint8)
+        segmenter.predict.return_value = frame[:352, :640], labels
+        display_grid = GroundGrid(self.matrix, np.zeros(5), (1280, 720), far_m=4)
+        extras = {}
+        row, _, _, lookup = process_frame(
+            123,
+            frame,
+            imu,
+            self.mount,
+            segmenter,
+            self.grid,
+            0.5,
+            extras=extras,
+            display_grid=display_grid,
+        )
+        display = extras["display_bev"]
+        decision_bev = lookup.sample(labels, UNKNOWN)
+        extra_rows = display_grid.shape[0] - self.grid.shape[0]
+        self.assertEqual(row["decision"], "go straight")
+        self.assertTrue(np.any(display[:extra_rows] == 0))
+        np.testing.assert_array_equal(display[extra_rows:], decision_bev)
 
     def test_upward_camera_reports_pose_but_skips_ground_projection(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

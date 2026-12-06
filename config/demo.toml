@@ -1,0 +1,20 @@
+[network]
+bind = "0.0.0.0"
+host = "radxa-cubie-a7s.local" # Set to the Cubie's IP if local DNS is unavailable.
+port = 8765
+
+[inference]
+policy = "waypoint"
+
+[server]
+preview_fps = 5
+jpeg_quality = 70
+tof_fusion = false
+record_tof = false
+record = false
+output_dir = "recordings/demo-server"
+
+[client]
+speak = true
+record = false
+output_dir = "recordings/demo-client"

@@ -16,16 +16,20 @@ from threading import Condition, Event, Thread
 
 import numpy as np
 
+from smartcane.sensors.bno085_reports import motion_reports
+
 PERIOD_MS = 20
 WINDOW_NS = 200_000_000
 MAX_NEAREST_NS = 60_000_000
 MAX_SPREAD_DEG = 1.0
 MAX_FRAME_GAP_NS = 3 * PERIOD_MS * 1_000_000
+# The startup advertisement on this BNO085 is 276 bytes.
+SPI_READ_SIZE = 280
 
 
-def feature_packet():
-    payload = struct.pack("<BBBBBIII", 0xFD, 0x08, 0, 0, 0, PERIOD_MS * 1000, 0, 0)
-    return struct.pack("<HBB", 4 + len(payload), 2, 0) + payload
+def feature_packet(report_id=0x08, period_us=PERIOD_MS * 1000, sequence=0):
+    payload = struct.pack("<BBBBBIII", 0xFD, report_id, 0, 0, 0, period_us, 0, 0)
+    return struct.pack("<HBB", 4 + len(payload), 2, sequence) + payload
 
 
 def decode_packet(wire):
@@ -40,19 +44,14 @@ def decode_packet(wire):
 
 
 def rotation_report(packet):
-    if packet is None:
-        return None
-    channel, continuation, payload = packet
-    if channel != 3 or continuation or len(payload) < 17:
-        return None
-    if payload[0] != 0xFB or payload[5] != 0x08:
-        return None
-    x, y, z, w = struct.unpack_from("<hhhh", payload, 9)
-    quaternion = np.array([w, x, y, z], dtype=float) / (1 << 14)
-    norm = np.linalg.norm(quaternion)
-    if not 0.75 <= norm <= 1.25:
-        return None
-    return quaternion / norm, payload[7] & 0x03
+    for report, _ in motion_reports(packet):
+        if report[0] == 0x08:
+            x, y, z, w = struct.unpack_from("<4h", report, 4)
+            quaternion = np.array([w, x, y, z], dtype=float) / (1 << 14)
+            norm = np.linalg.norm(quaternion)
+            if 0.75 <= norm <= 1.25:
+                return quaternion / norm, report[2] & 0x03
+    return None
 
 
 def request_gpio(gpiod, location, direction, **kwargs):
@@ -144,13 +143,26 @@ def match_samples(samples, frame_ns):
 class Bno085Stream:
     """Own a BNO085 SPI connection and buffer timestamped orientation samples."""
 
-    def __init__(self, device, int_line, rst_line, wake_line):
+    def __init__(
+        self,
+        device,
+        int_line,
+        rst_line,
+        wake_line,
+        *,
+        periods_us=None,
+        on_transfer=None,
+        speed_hz=1_000_000,
+    ):
         if len({int_line, rst_line, wake_line}) != 3:
             raise ValueError("INT, RST and WAKE need distinct GPIO lines")
         self.device = device
         self.int_line = int_line
         self.rst_line = rst_line
         self.wake_line = wake_line
+        self.periods_us = {0x08: PERIOD_MS * 1000} if periods_us is None else periods_us
+        self.on_transfer = on_transfer
+        self.speed_hz = speed_hz
         self.samples = deque(maxlen=150)
         self.changed = Condition()
         self.stopped = Event()
@@ -165,9 +177,7 @@ class Bno085Stream:
                 if self.failure:
                     raise RuntimeError(f"BNO085: {self.failure}") from self.failure
                 if not self.samples:
-                    raise RuntimeError(
-                        "BNO085 supplied no rotation vector. Check wiring."
-                    )
+                    raise RuntimeError("BNO085 supplied no game rotation vectors")
         except BaseException:
             self.close()
             raise
@@ -250,48 +260,67 @@ class Bno085Stream:
             spi = spidev.SpiDev()
             spi.open(bus, chip_select)
             stack.callback(spi.close)
-            spi.mode, spi.max_speed_hz, spi.bits_per_word = 3, 1_000_000, 8
+            spi.mode, spi.bits_per_word = 3, 8
+            spi.max_speed_hz = self.speed_hz
+
+            def exchange(command=b""):
+                # spidev can overwrite its transfer list with received bytes.
+                transmit = list(command) if command else [0] * SPI_READ_SIZE
+                wire = spi.xfer2(transmit)
+                stamp = time.monotonic_ns()
+                if self.on_transfer is not None:
+                    self.on_transfer(stamp, command, bytes(wire))
+                return stamp, decode_packet(wire)
 
             time.sleep(0.03)
             for value in (Value.ACTIVE, Value.INACTIVE, Value.ACTIVE):
                 reset.set_value(self.rst_line[1], value)
                 time.sleep(0.02)
-            time.sleep(0.15)
+            time.sleep(0.30)
 
             boot_packets = 0
-            deadline = time.monotonic() + 3
-            while (
-                time.monotonic() < deadline
-                and boot_packets < 12
-                and not self.stopped.is_set()
-            ):
-                if wait_int_low(interrupt, self.int_line, 0.15, Value.INACTIVE):
-                    if decode_packet(spi.xfer2([0] * 512)) is None:
-                        break
-                    boot_packets += 1
-                    time.sleep(0.002)
+            while boot_packets < 12 and not self.stopped.is_set():
+                timeout = 0.04 if boot_packets else 1.0
+                if not wait_int_low(interrupt, self.int_line, timeout, Value.INACTIVE):
+                    break
+                _, packet = exchange()
+                if packet is None:
+                    break
+                boot_packets += 1
             if not boot_packets:
                 raise RuntimeError(
                     "No SHTP packets after reset. Check SPI and GPIO wiring."
                 )
 
+            wake.set_value(self.wake_line[1], Value.INACTIVE)
             try:
-                if not wait_int_low(interrupt, self.int_line, 0.2, Value.INACTIVE):
-                    wake.set_value(self.wake_line[1], Value.INACTIVE)
+                for sequence, (report_id, period_us) in enumerate(
+                    self.periods_us.items()
+                ):
+                    if self.stopped.is_set():
+                        return
                     if not wait_int_low(interrupt, self.int_line, 1.0, Value.INACTIVE):
                         raise RuntimeError("INT did not go low after asserting WAKE")
-                spi.xfer2(list(feature_packet()))
+                    exchange(feature_packet(report_id, period_us, sequence))
+                    # Drain replies and reports before sending the next command.
+                    deadline = time.monotonic() + 0.055
+                    while time.monotonic() < deadline and not self.stopped.is_set():
+                        if not wait_int_low(
+                            interrupt, self.int_line, 0.015, Value.INACTIVE
+                        ):
+                            break
+                        exchange()
             finally:
                 wake.set_value(self.wake_line[1], Value.ACTIVE)
 
             while not self.stopped.is_set():
                 if not wait_int_low(interrupt, self.int_line, 0.1, Value.INACTIVE):
                     continue
-                packet = decode_packet(spi.xfer2([0] * 512))
-                stamp = time.monotonic_ns()
+                stamp, packet = exchange()
                 report = rotation_report(packet)
                 if report is not None:
                     with self.changed:
                         self.samples.append(ImuSample(stamp, *report))
                         self.changed.notify_all()
-                time.sleep(0.001)
+                if self.on_transfer is None:
+                    time.sleep(0.001)

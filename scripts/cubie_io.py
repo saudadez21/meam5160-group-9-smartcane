@@ -13,7 +13,7 @@ FPS = 25
 PIXEL_FORMAT = "MJPG"
 
 
-def open_camera(camera):
+def open_camera(camera, *, native_mjpeg=False):
     if isinstance(camera, str) and camera.isdecimal():
         camera = int(camera)
     backend = {"win32": cv2.CAP_DSHOW, "linux": cv2.CAP_V4L2}.get(
@@ -28,8 +28,10 @@ def open_camera(camera):
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, IMAGE_SIZE[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, IMAGE_SIZE[1])
         cap.set(cv2.CAP_PROP_FPS, FPS)
+        if native_mjpeg and not cap.set(cv2.CAP_PROP_CONVERT_RGB, 0):
+            raise RuntimeError("The camera backend cannot return native MJPEG")
         if backend == cv2.CAP_V4L2:
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 4 if native_mjpeg else 1)
         width = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
         height = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
         fps = cap.get(cv2.CAP_PROP_FPS)
@@ -61,8 +63,9 @@ def gpio_location(value):
 class CameraFrames:
     """Drain camera frames continuously so low-rate preview does not age the frames."""
 
-    def __init__(self, camera):
+    def __init__(self, camera, *, on_jpeg=None):
         self.camera = camera
+        self.on_jpeg = on_jpeg
         self.changed = Condition()
         self.stopped = Event()
         self.frame = None
@@ -70,7 +73,7 @@ class CameraFrames:
         self.thread = Thread(target=self.read, daemon=True)
 
     def __enter__(self):
-        self.cap = open_camera(self.camera)
+        self.cap = open_camera(self.camera, native_mjpeg=self.on_jpeg is not None)
         self.thread.start()
         return self
 
@@ -82,8 +85,23 @@ class CameraFrames:
     def read(self):
         try:
             while not self.stopped.is_set():
-                raw = read_frame(self.cap)
-                stamp = time.monotonic_ns()
+                if self.on_jpeg is None:
+                    raw = read_frame(self.cap)
+                    stamp = time.monotonic_ns()
+                else:
+                    ok, encoded = self.cap.read()
+                    stamp = time.monotonic_ns()
+                    if not ok or encoded is None:
+                        raise RuntimeError("Failed to read native camera JPEG")
+                    jpeg = encoded.tobytes()
+                    if not jpeg.startswith(b"\xff\xd8"):
+                        raise RuntimeError(
+                            "Expected native JPEG frames from the camera"
+                        )
+                    raw = cv2.imdecode(encoded.reshape(-1), cv2.IMREAD_COLOR)
+                    if raw is None or raw.shape != (IMAGE_SIZE[1], IMAGE_SIZE[0], 3):
+                        raise RuntimeError("Unexpected native camera frame")
+                    self.on_jpeg(stamp, jpeg)
                 with self.changed:
                     self.frame = (stamp, raw)
                     self.changed.notify_all()

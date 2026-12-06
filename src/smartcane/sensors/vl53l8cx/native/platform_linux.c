@@ -21,6 +21,7 @@ int vl53l8cx_linux_open(VL53L8CX_Platform *p, const char *path, uint8_t addr7)
         return -1;
     }
     p->fd = -1;
+    p->transfer_failed = 0;
     p->address = (uint16_t)(addr7 << 1); /* ST 8-bit address convention */
     int fd = open(path, O_RDWR | O_CLOEXEC);
     if (fd < 0) return -1;
@@ -70,6 +71,7 @@ static uint8_t transact(VL53L8CX_Platform *p, uint16_t reg,
     struct i2c_rdwr_ioctl_data request = {.msgs=msg, .nmsgs=n};
     int result = ioctl(p->fd, I2C_RDWR, &request);
     if (result != (int)n) {
+        p->transfer_failed = 1;
         fprintf(stderr, "I2C %s reg 0x%04X failed: %s\n", read_mode ? "read" : "write",
                 reg, result < 0 ? strerror(errno) : "short transaction");
         return 255;
