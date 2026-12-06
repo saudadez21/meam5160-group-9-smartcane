@@ -85,12 +85,14 @@ class GridSamples:
 
 
 class GroundGrid:
-    def __init__(self, matrix, distortion, raw_size, *, width_m=GRID_WIDTH_M):
+    def __init__(
+        self, matrix, distortion, raw_size, *, width_m=GRID_WIDTH_M, far_m=GRID_FAR_M
+    ):
         self.matrix, self.distortion, self.raw_size = matrix, distortion, raw_size
         cols = round(width_m / GRID_CELL_M)
-        rows = round((GRID_FAR_M - GRID_NEAR_M) / GRID_CELL_M)
+        rows = round((far_m - GRID_NEAR_M) / GRID_CELL_M)
         self.x = -cols * GRID_CELL_M / 2 + (np.arange(cols) + 0.5) * GRID_CELL_M
-        self.y = GRID_FAR_M - (np.arange(rows) + 0.5) * GRID_CELL_M
+        self.y = far_m - (np.arange(rows) + 0.5) * GRID_CELL_M
         x, y = np.meshgrid(self.x, self.y)
         self.shape = x.shape
         self.points = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))

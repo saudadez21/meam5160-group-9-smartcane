@@ -1,0 +1,18 @@
+# Paths are relative to the repository root.
+backend = "cpu"
+model = "models/cane_ppliteseg_640x352.onnx"
+library = "third_party/viplite/smartcane-viplite.so"
+threads = 2
+
+# Semantic BEV display. Increase the side and forward range to add distant
+# ground observations. Near observations retain priority.
+map_side_m = 2.0
+map_far_m = 3.55
+video_speed = 4.0
+still_only = false
+
+# Optional same-door timestamps in recording seconds.
+door_anchor_s = []
+# Empty uses the whole recording. Each entry is [start_s, end_s].
+wall_windows_s = []
+# Other evaluations use the full recording unless start_s / end_s are set.

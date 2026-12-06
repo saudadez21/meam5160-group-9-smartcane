@@ -8,6 +8,9 @@ Use the [camera–IMU calibration guide](calibration/camera_imu/README.md) to me
 
 Use the [dataset recording guide](docs/recording.md) to collect camera, IMU, and ToF data on the Cubie.
 
+Use the [offline replay guide](docs/offline-replay.md) to reproduce the sensor
+fusion experiments from a recording package.
+
 See the [VL53L8CX ranging guide](docs/vl53l8cx.md) to build the ToF driver, read distance frames, and enable the live panel with `--tof`.
 
 中文操作指南（启动、输出、ToF 规则、故障排除）：[docs/guide-zh.md](docs/guide-zh.md).
