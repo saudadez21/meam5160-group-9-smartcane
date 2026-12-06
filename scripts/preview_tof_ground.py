@@ -9,12 +9,16 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from calibration_common import IMAGE_SIZE
-from calibration_web import add_web_args, preview_server, validate_web_args
-from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH, load_intrinsics
-from cubie_io import CameraFrames, add_imu_args, imu_stream
-from live_preview import LivePreview, ToFPreview
 
+from smartcane.calibration.common import IMAGE_SIZE
+from smartcane.calibration.geometry import (
+    EXTRINSICS_PATH,
+    INTRINSICS_PATH,
+    load_intrinsics,
+)
+from smartcane.calibration.web import add_web_args, preview_server, validate_web_args
+from smartcane.preview import LivePreview, ToFPreview
+from smartcane.sensors.capture import CameraFrames, add_imu_args, imu_stream
 from smartcane.vision.bev import GRID_FAR_M, GRID_NEAR_M, GRID_WIDTH_M, MountCalibration
 from smartcane.vision.tof_projection import tof_ground_points
 

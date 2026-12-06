@@ -7,17 +7,24 @@ dependencies = [
     "opencv-python>=5.1.0.95",
 ]
 
+[project.scripts]
+smartcane = "smartcane.cli:main"
+
 [project.optional-dependencies]
-imu = [
+board = [
     "gpiod>=2.6 ; sys_platform == 'linux'",
     "spidev>=3.8 ; sys_platform == 'linux'",
 ]
 cpu = [
     "onnxruntime>=1.32",
 ]
-demo = [
+stream = [
     "websockets>=15.0.1,<18",
 ]
+all = ["meam5160-group-9-smartcane[board,cpu,stream]"]
+# Keep the previous extra names during migration.
+imu = ["meam5160-group-9-smartcane[board]"]
+demo = ["meam5160-group-9-smartcane[stream]"]
 
 [dependency-groups]
 dev = [
@@ -27,6 +34,9 @@ dev = [
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv]
+default-groups = []
 
 [tool.uv.build-backend]
 module-name = "smartcane"

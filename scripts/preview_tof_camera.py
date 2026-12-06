@@ -6,17 +6,17 @@ import time
 from pathlib import Path
 
 import cv2
-from calibration_common import IMAGE_SIZE
-from calibration_web import (
+
+from smartcane.calibration.common import IMAGE_SIZE
+from smartcane.calibration.geometry import INTRINSICS_PATH, load_intrinsics
+from smartcane.calibration.web import (
     PREVIEW_SIZE,
     add_web_args,
     preview_server,
     validate_web_args,
 )
-from camera_imu_geometry import INTRINSICS_PATH, load_intrinsics
-from cubie_io import CameraFrames
-from live_preview import LivePreview, ToFPreview
-
+from smartcane.preview import LivePreview, ToFPreview
+from smartcane.sensors.capture import CameraFrames
 from smartcane.vision.tof_projection import draw_tof_points
 
 

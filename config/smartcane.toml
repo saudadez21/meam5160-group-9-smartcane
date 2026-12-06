@@ -1,0 +1,53 @@
+[devices]
+camera = "/dev/video0"
+spi_device = "/dev/spidev1.0"
+int_line = "/dev/gpiochip0:312"
+rst_line = "/dev/gpiochip0:313"
+wake_line = "/dev/gpiochip1:5"
+tof_bus = "/dev/i2c-7"
+tof_hz = 10
+
+[calibration]
+images = "../calibration/rgb_1280x720"
+pairs = "../calibration/camera_imu"
+bind = "0.0.0.0"
+port = 8080
+preview_fps = 1.0
+intrinsics = "../results/calibration/camera_intrinsics.npz"
+mount = "../results/calibration/camera_imu.npz"
+
+[inference]
+backend = "npu"
+policy = "waypoint"
+threshold = 0.5
+cpu_model = "../models/cane_ppliteseg_640x352.onnx"
+cpu_threads = 4
+npu_model = "../models/cane_ppliteseg_640x352_night_pcq_a733.nb"
+npu_library = "../third_party/viplite/smartcane-viplite.so"
+
+[tof]
+fusion = false
+record = true
+
+[preview]
+mode = "websocket"
+bind = "0.0.0.0"
+host = "127.0.0.1"
+port = 8765
+fps = 5.0
+jpeg_quality = 70
+bev_image = false
+
+[recording]
+enabled = false
+output_dir = "../recordings"
+
+[client]
+record = false
+output_dir = "../recordings/client"
+
+[outputs]
+speech = "client"
+serial = ""
+baud = 115200
+log = ""

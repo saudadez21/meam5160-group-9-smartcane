@@ -10,7 +10,7 @@ Start with an empty photo directory. Use the camera and focus setting you plan t
 
 ```sh
 uv sync --locked
-uv run --locked python scripts/capture_calibration.py --camera /dev/video0
+uv run --locked smartcane calibrate camera capture --camera /dev/video0
 ```
 
 Open the URL printed by the script from a browser on the same network. Click **Save photo** or press **S** when the checkerboard is detected. The preview runs at 1 FPS by default. Use `--preview-fps` to change the rate or `--port` if port 8080 is in use. Stop the script with **Ctrl+C** when finished.
@@ -19,10 +19,10 @@ The 8×5 grid counts how many saved photos place at least one checkerboard corne
 
 ## Fit the camera intrinsics
 
-Measure the width of a printed square and set `SQUARE_SIZE_M` in `scripts/calibration_common.py` in meters. The existing value is 22.45 mm.
+Measure the width of a printed square and set `SQUARE_SIZE_M` in `src/smartcane/calibration/common.py` in meters. The existing value is 22.45 mm.
 
 ```sh
-uv run --locked python scripts/calibrate_camera.py
+uv run --locked smartcane calibrate camera fit
 ```
 
 The script writes `camera_intrinsics.npz` and `camera_intrinsics.json` to `results/calibration/`. They contain the raw-image camera matrix `K`, distortion coefficients `D`, image size, and overall and per-image reprojection errors. When calibrating with the original photos, pass `--exclude image_0048.png --exclude image_0054.png` to match the original selection.

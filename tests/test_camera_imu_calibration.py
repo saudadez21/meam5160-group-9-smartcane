@@ -12,12 +12,13 @@ from camera_imu_geometry import Intrinsics, measure_board_pose
 from smartcane.geometry import quaternion_rotation
 from smartcane.sensors.bno085 import (
     ImuSample,
+    decode_motion_report,
     decode_packet,
     feature_packet,
     match_samples,
+    motion_reports,
     rotation_report,
 )
-from smartcane.sensors.bno085_reports import decode_motion_report, motion_reports
 
 
 def roll_pitch_quaternion(roll, pitch):

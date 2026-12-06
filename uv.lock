@@ -46,12 +46,23 @@ wheels = [
 name = "meam5160-group-9-smartcane"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = []
 dependencies = [
     { name = "numpy" },
     { name = "opencv-python" },
 ]
 
 [package.optional-dependencies]
+all = [
+    { name = "gpiod", marker = "sys_platform == 'linux'" },
+    { name = "onnxruntime" },
+    { name = "spidev", marker = "sys_platform == 'linux'" },
+    { name = "websockets" },
+]
+board = [
+    { name = "gpiod", marker = "sys_platform == 'linux'" },
+    { name = "spidev", marker = "sys_platform == 'linux'" },
+]
 cpu = [
     { name = "onnxruntime" },
 ]
@@ -62,6 +73,9 @@ imu = [
     { name = "gpiod", marker = "sys_platform == 'linux'" },
     { name = "spidev", marker = "sys_platform == 'linux'" },
 ]
+stream = [
+    { name = "websockets" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -70,14 +84,17 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "gpiod", marker = "sys_platform == 'linux' and extra == 'imu'", specifier = ">=2.6" },
+    { name = "gpiod", marker = "sys_platform == 'linux' and extra == 'board'", specifier = ">=2.6" },
+    { name = "meam5160-group-9-smartcane", extras = ["board"], marker = "extra == 'imu'" },
+    { name = "meam5160-group-9-smartcane", extras = ["board", "cpu", "stream"], marker = "extra == 'all'" },
+    { name = "meam5160-group-9-smartcane", extras = ["stream"], marker = "extra == 'demo'" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "onnxruntime", marker = "extra == 'cpu'", specifier = ">=1.32" },
     { name = "opencv-python", specifier = ">=5.1.0.95" },
-    { name = "spidev", marker = "sys_platform == 'linux' and extra == 'imu'", specifier = ">=3.8" },
-    { name = "websockets", marker = "extra == 'demo'", specifier = ">=15.0.1,<18" },
+    { name = "spidev", marker = "sys_platform == 'linux' and extra == 'board'", specifier = ">=3.8" },
+    { name = "websockets", marker = "extra == 'stream'", specifier = ">=15.0.1,<18" },
 ]
-provides-extras = ["imu", "cpu", "demo"]
+provides-extras = ["board", "cpu", "stream", "all", "imu", "demo"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "ruff", specifier = ">=0.17.6" }]

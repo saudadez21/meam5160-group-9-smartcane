@@ -6,8 +6,8 @@ import sys
 import tomllib
 from pathlib import Path
 
-from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH
-from cubie_io import DEVICE, add_imu_args
+from smartcane.calibration.geometry import EXTRINSICS_PATH, INTRINSICS_PATH
+from smartcane.sensors.capture import DEVICE, add_imu_args
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH_KEYS = {"model", "library", "intrinsics", "mount", "log"}
@@ -137,3 +137,34 @@ def parse_live_args(backend, argv=None):
     if args.view is not None and not 0 <= args.view <= 65535:
         parser.error("--view must be a port between 0 and 65535")
     return args
+
+
+def unified_config(args, backend):
+    """Translate legacy runner options for the shared runtime."""
+    from smartcane.config import load_config
+
+    config = load_config()
+    backend = backend.lower()
+    config["inference"].update(
+        {
+            "backend": backend,
+            f"{backend}_model": args.model,
+            "policy": args.policy,
+            "threshold": args.threshold,
+        }
+    )
+    if backend == "npu":
+        config["inference"]["npu_library"] = args.library
+    else:
+        config["inference"]["cpu_threads"] = args.threads
+    config["devices"].update(
+        camera=args.camera, tof_bus=args.tof_bus, spi_device=args.spi_device
+    )
+    for key in ("int_line", "rst_line", "wake_line"):
+        chip, offset = getattr(args, key)
+        config["devices"][key] = f"{chip}:{offset}"
+    config["calibration"].update(intrinsics=args.intrinsics, mount=args.mount)
+    config["tof"]["fusion"] = args.tof
+    config["preview"]["bev_image"] = args.bev_image
+    config["outputs"].update(log=args.log, serial=args.serial, baud=args.baud)
+    return config

@@ -35,7 +35,8 @@ to the left in the camera view. The live grid and projection reverse both
 axes to match the image. The driver returns arrays in the original sensor
 order.
 
-Add `--view 8080 --tof` to a live BEV command to show the ToF grid and lane evidence.
+Set `preview.mode = "web"` and `tof.fusion = true` in the [run configuration](live-demo.md)
+to show the ToF grid and lane evidence.
 The preview shows the camera-only decision and the decision after ToF vetoes.
 Each lane needs at least two reliable zones of the same kind in each of two
 nearby frames to confirm a floor return or a hazard. Lanes without confirmed
@@ -76,7 +77,7 @@ Place the cane tip on a flat floor and aim the sensors toward the floor.
 Run from the repository root and open the printed URL.
 
 ```sh
-uv run --locked --extra imu python scripts/preview_tof_ground.py --camera /dev/video0 --port 8080
+uv run --locked --extra board python scripts/preview_tof_ground.py --camera /dev/video0 --port 8080
 ```
 
 The preview shows the camera image on the left and the ToF ground grid on
@@ -98,7 +99,7 @@ Close the live preview before recording. From the repository root on the
 Cubie, record a short session into a new directory under `temp/`.
 
 ```sh
-uv run --locked --extra imu python scripts/tof_ground_recording.py \
+uv run --locked --extra board python scripts/tof_ground_recording.py \
   record temp/tof-demo --seconds 20 --fps 3
 ```
 

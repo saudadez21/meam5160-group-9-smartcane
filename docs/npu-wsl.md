@@ -197,4 +197,4 @@ scp npu-work/export/cane_ppliteseg_640x352_pcq_a733.nb \
 
 On the Cubie, build the native library and run the live preview. For a new
 export, compare CPU and NPU class masks on the same held-out camera images
-before checking the live BEV. [NPU build and live preview instructions](../README.md#live-a733-npu-segmentation-and-bev)
+before checking the live BEV. [NPU library setup](hardware.md#a733-viplite)

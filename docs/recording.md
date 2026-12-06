@@ -1,13 +1,13 @@
 # Record a SmartCane dataset
 
 On the Cubie, build the [VL53L8CX library](vl53l8cx.md) after checking out
-the code and install the IMU dependencies with `uv sync --locked --extra imu`.
+the code and install the IMU dependencies with `uv sync --locked --extra board`.
 Close the live runner and any sensor previews before recording. From the
 repository root, choose a new directory for each session.
 
 ```sh
-uv run --locked --extra imu python scripts/cane_record.py \
-  --output recordings/outdoor_001
+uv run --locked --extra board smartcane record \
+  recordings/outdoor_001
 ```
 
 Wait for `Recording. Press Ctrl+C to stop and flush.` before starting a
@@ -21,8 +21,8 @@ background and check the local log for the startup status.
 
 ```sh
 mkdir -p recordings
-nohup uv run --locked --extra imu python scripts/cane_record.py \
-  --output recordings/outdoor_001 --seconds 300 \
+nohup uv run --locked --extra board smartcane record \
+  recordings/outdoor_001 --seconds 300 \
   >recordings/outdoor_001.log 2>&1 </dev/null &
 ```
 

@@ -16,7 +16,7 @@ from threading import Condition, Event, Thread
 
 import numpy as np
 
-from smartcane.sensors.bno085_reports import motion_reports
+from smartcane.sensors.bno085.reports import motion_reports
 
 PERIOD_MS = 20
 WINDOW_NS = 200_000_000

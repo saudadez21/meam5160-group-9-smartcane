@@ -8,13 +8,13 @@ These examples were captured with an earlier mounting configuration. Extract the
 
 ## Capture on the Cubie
 
-Use the final camera and BNO085 mount. Measure the printed checkerboard square and verify `SQUARE_SIZE_M` in `scripts/calibration_common.py`. Generate the camera intrinsics for that camera, focus and resolution before collecting joint poses.
+Use the final camera and BNO085 mount. Measure the printed checkerboard square and verify `SQUARE_SIZE_M` in `src/smartcane/calibration/common.py`. Generate the camera intrinsics for that camera, focus and resolution before collecting joint poses.
 
 From the repository root, install the Linux IMU dependencies and start the browser preview.
 
 ```sh
-uv sync --locked --extra imu
-uv run --locked --extra imu python scripts/capture_camera_imu.py --camera /dev/video0
+uv sync --locked --extra board
+uv run --locked --extra board smartcane calibrate mount capture --camera /dev/video0
 ```
 
 Open the printed URL on the same network. The default BNO085 wiring is `/dev/spidev1.0`, INT `/dev/gpiochip0:312`, RST `/dev/gpiochip0:313`, and WAKE `/dev/gpiochip1:5` on PCB V2. Use `--spi-device`, `--int-line`, `--rst-line`, and `--wake-line` if your wiring differs. Close any other process using the camera or IMU before starting.
@@ -28,7 +28,7 @@ The camera is drained continuously while the browser preview runs at low frame r
 ## Fit and verify
 
 ```sh
-uv run --locked python scripts/calibrate_camera_imu.py
+uv run --locked smartcane calibrate mount fit
 ```
 
 The fitter reports angle and height residuals, including a leave-one-out check for each pose. Capture more side tilt if the diversity score is low. If one pose has a large held-out error, review its saved frame and recapture it with the tip on the floor and the board fully visible. Move the suspect pair out of the capture directory before fitting again.

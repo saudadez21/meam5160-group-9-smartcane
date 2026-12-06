@@ -11,11 +11,15 @@ from tempfile import NamedTemporaryFile
 
 import cv2
 import numpy as np
-from camera_imu_geometry import EXTRINSICS_PATH, INTRINSICS_PATH, load_intrinsics
-from cubie_io import CameraFrames, add_imu_args, imu_stream
-from live_preview import ToFPreview
 from preview_tof_ground import CAMERA_PANEL_SIZE, grid_background, render_ground_frame
 
+from smartcane.calibration.geometry import (
+    EXTRINSICS_PATH,
+    INTRINSICS_PATH,
+    load_intrinsics,
+)
+from smartcane.preview import ToFPreview
+from smartcane.sensors.capture import CameraFrames, add_imu_args, imu_stream
 from smartcane.sensors.vl53l8cx import ToFFrame
 from smartcane.vision.bev import MountCalibration
 

@@ -1,81 +1,97 @@
-# Two-computer live demo
+# Run and view SmartCane
 
-Check out the same SmartCane revision on both machines. Use the Cubie A7S for
-NPU inference and the viewing computer for rendering and speech. Both runners
-load [config/demo.toml](../config/demo.toml). Use `--config FILE` on both machines
-to load the same overrides. Set `network.host` to the Cubie's reachable IP
-address or hostname. `--host` on the client also accepts a one-time override.
-Use the demo on the local network shared by both machines.
+## Configure a run
+
+Use [config/smartcane.toml](../config/smartcane.toml) on both machines. Pass
+`--config FILE` to apply a TOML override. Paths in a TOML file are relative
+to that file. Use `preview.host` for the reachable address of the machine
+running the server and `preview.bind` for the server's listening address.
+Set [Wi-Fi preferences](demo-network.md) on the Cubie when using a hotspot.
+
+The default runs the night A733 model, the five-path policy and a WebSocket
+preview at 5 FPS. To use CPU inference and a browser preview, save the
+following in a local TOML file.
 
 ```toml
-[network]
-host = "192.0.2.20" # Replace with the Cubie's address.
+[inference]
+backend = "cpu"
 
-[server]
-record = true
-
-[client]
-record = true
+[preview]
+mode = "web"
+port = 8080
 ```
-
-## Start the Cubie server
-
-Build the VIPLite library using the [NPU setup](../README.md#live-a733-npu-segmentation-and-bev).
-From the repository root on the Cubie, run the server.
 
 ```sh
-VIPLITE_DIR="$PWD/third_party/viplite"
-LD_LIBRARY_PATH="$VIPLITE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  uv run --locked --extra demo --extra imu python scripts/live_server.py
+uv run --locked --extra board --extra cpu smartcane start --config local.toml
 ```
 
-The server defaults to the night NPU model and waypoint decisions. Use
-`model`, `library`, `intrinsics`, or `mount` under `[inference]` to override
-those paths. With the default `server.tof_fusion = false`, camera
-segmentation and IMU pose determine the direction. The server sends a
-640 × 352 JPEG at the model input size, the matching lossless segmentation
-labels, the BEV grid and path data. `server.preview_fps` defaults to 5 for the
-stream. The inference loop runs at its usual rate.
+Open the URL printed on the Cubie. Set `preview.mode = "none"` for terminal
+output without a preview. Python extras cover device I/O (`board`), CPU
+inference (`cpu`) and WebSocket connections (`stream`). The
+[hardware guide](hardware.md) covers the native libraries.
 
-## Open the Windows client
+## Use the WebSocket viewer
 
-Run in native Windows PowerShell to display the OpenCV window and use the
-computer's default audio device.
-
-```powershell
-uv run --locked --extra demo python scripts/live_client.py
+```sh
+uv run --locked --extra stream smartcane connect --host 192.0.2.20
 ```
 
-The client shows RGB and the segmentation overlay on the left. The right side
-shows the observed ground grid up to 4 m and five candidate paths up to 2 m.
-Unobserved cells are gray and the selected route is highlighted. The client
-reconnects automatically. Press Q or
-Esc to exit. `--no-speak` mutes the client for a run.
+The viewer can start before the server and reconnects after a lost connection.
+Press Q or Esc to exit. It shows the camera, segmentation and ground grid,
+with the selected route highlighted. Gray cells are unobserved. The display
+extends 4 m and the candidate paths extend up to 2 m. The server sends the
+640 × 352 model-size image and the matching labels, BEV and path data.
 
-Direction announcements include the selected waypoint's observed, continuous
-walkable distance when available, for example "Left. 1.2 meters clear".
-The distance excludes the initial blind area and is rounded down to 0.1 m.
-Announcements are sent on stable direction changes, so small distance changes
-do not repeat the same direction. A new connection uses the first frame to
-skip previously published speech. Speech older than 3 seconds is discarded.
-A new stop announcement can interrupt speech already playing.
+Set `outputs.speech` to `"client"`, `"board"`, or `"none"`. The speech output
+uses that machine's selected audio device. A stable direction can include
+the observed walkable distance. A stop announcement can interrupt current
+speech. Use `smartcane connect --no-speak` to mute a viewer for one run.
 
-## Record a session
+For a serial receiver, set `outputs.serial` to the device and
+`outputs.baud` to its baud rate, which defaults to 115200. The sender uses
+8N1 with CRLF-terminated ASCII decision lines. Writes skip frames when
+the receiver cannot keep up.
 
-Set `record = true` under `[server]`, `[client]`, or both. Each runner also
-accepts `--record` and `--no-record` for a one-time override. Relative output
-directories are resolved from the repository root.
+Set `tof.fusion = true` to include confirmed ToF hazards in the decision.
+The projection assumes the cane tip is on the floor. See the
+[ToF guide](vl53l8cx.md) for the sensor orientation, confidence rules and
+development previews.
 
-- The Cubie saves camera MJPEG, IMU SPI transfers and decoded reports, decision
-  timestamps, and a calibration snapshot under `recordings/demo-server/`.
-  The camera files contain original full-resolution frames. Set
-  `server.record_tof = true` to include raw ToF measurements independently of
-  the fusion setting.
-- The client saves the rendered `demo.mp4` and a `frames.csv` index under
-  `recordings/demo-client/`. The MP4 contains the received frames at the
-  configured preview rate. The CSV maps each MP4 frame to the server frame ID
-  and monotonic timestamp and preserves any gaps in the displayed sequence.
+The waypoint policy evaluates a 0.56 m wide corridor along each candidate.
+It requires at least 0.8 m of continuous observed walkable ground. Paths
+within 0.10 m of the longest qualifying path favor gentler turns. When ToF
+fusion is enabled, a confirmed center drop-off forces `stop`.
 
-Both output folders include the server's UTC session ID. Match the client
-index to the server's `decisions.csv` by frame ID, or to `camera.csv` by
-timestamp. The video contains the rendered frames and direction labels.
+## Replay or export a recording
+
+Use CPU ONNX on the workstation. Start the viewer first and use
+`--host 127.0.0.1` if both programs run on the same computer.
+
+```sh
+uv run --locked --extra cpu --extra stream smartcane replay recordings/outdoor_004 \
+  --config config/cpu.toml --start 40 --seconds 15
+```
+
+The replay begins when the WebSocket viewer requests its first frame. It
+follows the recorded clock and uses the latest available frame when inference
+falls behind. The viewer returns to waiting when the clip ends. It can stay
+open for the next session on the same address and port.
+
+For local export, choose MP4, GIF, PNG or JPEG by output suffix. GIF requires
+`ffmpeg` on PATH. A still image uses the first camera frame at or after
+`--start`.
+
+```sh
+uv run --locked --extra cpu smartcane render recordings/outdoor_004 \
+  --config config/cpu.toml --start 40 --seconds 15 --fps 5 --output demo.mp4
+```
+
+## Record while running
+
+Pass `--record` to `start` or set `recording.enabled = true`. It saves a
+sensor session in the [recording format](recording.md) with an additional
+`decisions.csv`. Choose `tof.record` independently of `tof.fusion`.
+
+For a live run, `connect --record` saves the viewer's rendered MP4 and
+frame index. Match those rows to `decisions.csv` by frame ID. Replay leaves
+the session and output directories untouched.
