@@ -3,7 +3,7 @@
 
 Run from the repository root with:
 
-uv run python scripts/calibrate_camera.py
+uv run --locked smartcane calibrate camera fit
 
 Reference: https://docs.opencv.org/4.13.0/dc/dbb/tutorial_py_calibration.html
 """

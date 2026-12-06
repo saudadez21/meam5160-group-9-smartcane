@@ -1,16 +1,11 @@
-import sys
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-
-from cane_live import bev_frame, waypoint_overlay  # noqa: E402
-from live_preview import LivePreview  # noqa: E402
-
-from smartcane.vision.waypoint import PathScore, WaypointPlan  # noqa: E402
+from smartcane.pipeline import bev_frame, waypoint_overlay
+from smartcane.preview import LivePreview
+from smartcane.vision.waypoint import PathScore, WaypointPlan
 
 
 def planner():

@@ -2,20 +2,20 @@
 
 import importlib.util
 import unittest
-from pathlib import Path
 from queue import Queue
-from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
 import numpy as np
-from demo_config import demo_args
-from demo_render import CANVAS_SIZE, render
+
+from smartcane.rendering import CANVAS_SIZE, render
 
 if importlib.util.find_spec("websockets") is None:
-    raise unittest.SkipTest("Install the demo extra for WebSocket tests")
+    raise unittest.SkipTest("Install the stream extra for WebSocket tests")
 
-from live_client import receive  # noqa: E402
-from live_stream import (  # noqa: E402
+from websockets.sync.client import connect  # noqa: E402
+
+from smartcane.client import receive  # noqa: E402
+from smartcane.stream import (  # noqa: E402
     BEV_SHAPE,
     HEADER,
     LABEL_SHAPE,
@@ -25,7 +25,6 @@ from live_stream import (  # noqa: E402
     decode_frame,
     encode_frame,
 )
-from websockets.sync.client import connect  # noqa: E402
 
 
 def demo_frame():
@@ -45,22 +44,6 @@ def demo_frame():
 
 
 class DemoTest(unittest.TestCase):
-    def test_configuration_is_shared_but_recording_flags_are_independent(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "demo.toml"
-            path.write_text(
-                '[network]\nhost = "192.0.2.100"\nport = 8766\n'
-                "[server]\nrecord = true\n[client]\nspeak = false\n",
-                encoding="utf-8",
-            )
-            server = demo_args("server", ["--config", str(path), "--no-record"])
-            client = demo_args("client", ["--config", str(path), "--record"])
-        self.assertEqual(server["network"], client["network"])
-        self.assertFalse(server["server"]["tof_fusion"])
-        self.assertFalse(server["server"]["record"])
-        self.assertTrue(client["client"]["record"])
-        self.assertFalse(client["client"]["speak"])
-
     def test_wire_frame_keeps_model_resolution_and_lossless_labels(self):
         frame = demo_frame()
         extra_rows = BEV_SHAPE[0] - LEGACY_BEV_SHAPE[0]

@@ -4,8 +4,8 @@ import unittest
 from unittest.mock import Mock
 
 import numpy as np
-from cane_live import process_frame
 
+from smartcane.pipeline import process_frame
 from smartcane.sensors.bno085 import FrameOrientation
 from smartcane.sensors.vl53l8cx import ToFFrame
 from smartcane.vision.bev import GroundGrid, GroundPose, MountCalibration, lane_decision

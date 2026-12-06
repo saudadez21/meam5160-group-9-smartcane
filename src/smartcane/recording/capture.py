@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Record independent Camera, BNO085 and VL53L8CX streams to a local session."""
 
-import argparse
 import csv
 import hashlib
 import json
-import math
 import shutil
 import signal
 import struct
@@ -23,11 +21,7 @@ from threading import Event, Lock
 import cv2
 import numpy as np
 
-from smartcane.calibration.geometry import (
-    EXTRINSICS_PATH,
-    INTRINSICS_PATH,
-    load_intrinsics,
-)
+from smartcane.calibration.geometry import load_intrinsics
 from smartcane.sensors.bno085 import (
     MOTION_REPORTS,
     Bno085Stream,
@@ -37,7 +31,7 @@ from smartcane.sensors.bno085 import (
     motion_reports,
     rotation_report,
 )
-from smartcane.sensors.capture import FPS, add_imu_args, open_camera
+from smartcane.sensors.capture import FPS, open_camera
 from smartcane.sensors.vl53l8cx import VL53L8CX, VL53L8CXError
 from smartcane.vision.bev import MountCalibration
 from smartcane.vision.tof_projection import TOF_FOV_DEG, TOF_RIGHT_OFFSET_M
@@ -572,36 +566,3 @@ def run(args, *, stop=None):
         raise RuntimeError(
             " / ".join(f"{name}: {error}" for name, error in failures.items())
         )
-
-
-def positive_seconds(value):
-    seconds = float(value)
-    if not math.isfinite(seconds) or seconds <= 0:
-        raise argparse.ArgumentTypeError("expected a positive duration in seconds")
-    return seconds
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--output", type=Path, required=True, help="new session directory"
-    )
-    parser.add_argument(
-        "--seconds", type=positive_seconds, help="stop after this duration"
-    )
-    parser.add_argument("--camera", default="/dev/video0")
-    parser.add_argument("--tof-bus", default="/dev/i2c-7")
-    parser.add_argument("--tof-hz", type=int, choices=range(1, 16), default=10)
-    parser.add_argument("--intrinsics", type=Path, default=INTRINSICS_PATH)
-    parser.add_argument("--mount", type=Path, default=EXTRINSICS_PATH)
-    add_imu_args(parser)
-    if sys.platform != "linux":
-        parser.error("Record requires Linux on the Cubie")
-    try:
-        run(parser.parse_args())
-    except (KeyError, OSError, RuntimeError, ValueError, cv2.error) as exc:
-        raise SystemExit(str(exc)) from exc
-
-
-if __name__ == "__main__":
-    main()

@@ -4,10 +4,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
-from cane_live import process_frame
-from live_preview import LivePreview, ToFPreview
-from preview_tof_ground import grid_background, render_ground_points
 
+from scripts.preview_tof_ground import grid_background, render_ground_points
+from smartcane.pipeline import process_frame
+from smartcane.preview import LivePreview, ToFPreview
 from smartcane.sensors.bno085 import (
     FrameOrientation,
     ImuSample,
@@ -52,7 +52,7 @@ class ToFPreviewTest(unittest.TestCase):
         frame = ToFFrame(distance, status, count, timestamp_ns=1, streamcount=0)
         tof = ToFPreview("/dev/i2c-7")
         tof.frames.append(frame)
-        with patch("live_preview.time.monotonic_ns", return_value=2):
+        with patch("smartcane.preview.time.monotonic_ns", return_value=2):
             preview = LivePreview(tof).status()
         self.assertIsNone(preview["sequence"])
         self.assertEqual(preview["tof"]["distances_mm"][0][0], 400)
@@ -80,8 +80,8 @@ class ToFPreviewTest(unittest.TestCase):
         bad.__exit__ = Mock(return_value=False)
         bad.start.side_effect = RuntimeError("is_alive failed")
         with (
-            patch("live_preview.VL53L8CX", side_effect=[bad, good]),
-            patch("live_preview.TOF_RECONNECT_DELAY_S", 0),
+            patch("smartcane.preview.VL53L8CX", side_effect=[bad, good]),
+            patch("smartcane.preview.TOF_RECONNECT_DELAY_S", 0),
         ):
             tof.read()
         self.assertEqual(tof.reconnects, 1)
@@ -100,8 +100,10 @@ class ToFPreviewTest(unittest.TestCase):
             tof.stopped.set()
 
         with (
-            patch("live_preview.VL53L8CX", return_value=silent),
-            patch("live_preview.time.monotonic_ns", side_effect=lambda: next(clock)),
+            patch("smartcane.preview.VL53L8CX", return_value=silent),
+            patch(
+                "smartcane.preview.time.monotonic_ns", side_effect=lambda: next(clock)
+            ),
             patch.object(tof.stopped, "wait", side_effect=stop_after_retry),
         ):
             tof.read()
@@ -114,7 +116,7 @@ class ToFPreviewTest(unittest.TestCase):
         tof = ToFPreview("/dev/i2c-7")
         self.assertEqual(tof.status(), {"state": "waiting"})
         tof.frames.append(Mock(timestamp_ns=0))
-        with patch("live_preview.time.monotonic_ns", return_value=1_000_000_001):
+        with patch("smartcane.preview.time.monotonic_ns", return_value=1_000_000_001):
             self.assertEqual(tof.status(), {"state": "stale"})
 
     def test_uses_nearest_tof_frame_within_camera_time_window(self):

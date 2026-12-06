@@ -43,5 +43,5 @@ repository root.
 ```sh
 uv sync --locked --extra all --group dev
 uv run --no-sync ruff check src scripts tests
-PYTHONPATH=scripts uv run --no-sync python -m unittest discover -s tests
+uv run --no-sync python -m unittest discover -s tests
 ```

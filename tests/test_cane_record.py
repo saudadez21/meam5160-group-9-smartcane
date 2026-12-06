@@ -10,8 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-from cane_record import capture_session, count_sample
 
+from smartcane.recording.capture import capture_session, count_sample
 from smartcane.sensors.vl53l8cx import ToFFrame, VL53L8CXError
 
 
@@ -29,10 +29,16 @@ class RecorderRecoveryTest(unittest.TestCase):
 
         with (
             TemporaryDirectory() as directory,
-            patch("cane_record.STARTUP_GRACE_S", 0),
-            patch("cane_record.VL53L8CX", side_effect=factory),
-            patch("cane_record.record_camera", lambda *a: other("camera", *a)),
-            patch("cane_record.record_imu", lambda *a, **kw: other("imu", *a, **kw)),
+            patch("smartcane.recording.capture.STARTUP_GRACE_S", 0),
+            patch("smartcane.recording.capture.VL53L8CX", side_effect=factory),
+            patch(
+                "smartcane.recording.capture.record_camera",
+                lambda *a: other("camera", *a),
+            ),
+            patch(
+                "smartcane.recording.capture.record_imu",
+                lambda *a, **kw: other("imu", *a, **kw),
+            ),
         ):
             output = Path(directory)
             args = SimpleNamespace(

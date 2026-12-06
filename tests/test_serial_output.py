@@ -1,13 +1,9 @@
 import os
 import pty
-import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-
-from serial_output import SerialOutput, decision_line  # noqa: E402
+from smartcane.serial_output import SerialOutput, decision_line
 
 ROW = {"left": 0.125, "center": 0.84, "right": None, "decision": "go straight"}
 
@@ -55,7 +51,7 @@ class SerialOutputTest(unittest.TestCase):
         port = SerialOutput("/dev/null")
         with (
             port,
-            mock.patch("serial_output.os.write", side_effect=BlockingIOError),
+            mock.patch("smartcane.serial_output.os.write", side_effect=BlockingIOError),
         ):
             port.send("00001,stop\r\n")
         self.assertEqual(port.dropped, 1)
