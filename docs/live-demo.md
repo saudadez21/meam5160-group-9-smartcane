@@ -44,8 +44,10 @@ extends 4 m and the candidate paths extend up to 2 m. The server sends the
 
 Set `outputs.speech` to `"client"`, `"board"`, or `"none"`. The speech output
 uses that machine's selected audio device. A stable direction can include
-the observed walkable distance. A stop announcement can interrupt current
-speech. Use `smartcane connect --no-speak` to mute a viewer for one run.
+the observed walkable distance. After a left or right cue, two consecutive
+straight decisions trigger a short "Straight" confirmation that can interrupt
+a direction cue. Stop announcements take priority. Use
+`smartcane connect --no-speak` to mute a viewer for one run.
 
 For a serial receiver, set `outputs.serial` to the device and
 `outputs.baud` to its baud rate, which defaults to 115200. The sender uses

@@ -42,6 +42,7 @@ class Presenter:
         self.web = self.socket = self.serial = self.voice = None
         self.speech = None
         self.speech_id = 0
+        self.board_spoken_id = 0
         self.spoken_at = 0.0
         self.policy = SpeechPolicy()
         self.encoder = None
@@ -87,22 +88,28 @@ class Presenter:
             print_frame(number, row)
         now = time.monotonic()
         if self.output["speech"] != "none":
-            words = self.policy.update(row, now)
-            if words:
+            cue = self.policy.update(row, now)
+            if cue is not None:
                 self.speech_id += 1
                 self.spoken_at = now
                 self.speech = {
                     "id": self.speech_id,
-                    "text": words,
+                    "text": cue.text,
                     "decision": row["decision"],
+                    "interrupt": cue.interrupt,
                 }
-                if self.voice is not None:
-                    self.voice.say(words, interrupt=row["decision"] == "stop")
             elif self.speech is not None and (
                 self.speech["decision"] != row["decision"]
                 or now - self.spoken_at > MAX_SPEECH_AGE_S
             ):
                 self.speech = None
+            if (
+                self.voice is not None
+                and self.speech is not None
+                and self.speech_id != self.board_spoken_id
+                and self.voice.announce(self.speech)
+            ):
+                self.board_spoken_id = self.speech_id
 
         if extras is None:
             return

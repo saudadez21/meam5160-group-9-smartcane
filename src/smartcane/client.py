@@ -184,9 +184,7 @@ def run(config):
                     identity = (frame.metadata["session_id"], speech["id"])
                     if identity != last_spoken:
                         try:
-                            if voice.say(
-                                speech["text"], interrupt=speech["decision"] == "stop"
-                            ):
+                            if voice.announce(speech):
                                 last_spoken = identity
                         except OSError as exc:
                             print(f"Speech unavailable: {exc}", flush=True)
