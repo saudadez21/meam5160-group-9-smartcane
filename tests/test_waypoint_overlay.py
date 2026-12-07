@@ -8,10 +8,14 @@ from smartcane.preview import LivePreview
 from smartcane.vision.waypoint import PathScore, WaypointPlan
 
 
-def planner():
-    s = np.linspace(0.0, 2.0, 41)
+def planner(straight_count=41):
+    s = 0.05 * np.arange(straight_count)
     centers = np.stack([np.column_stack((np.full_like(s, k), s)) for k in range(5)])
-    return SimpleNamespace(centers=centers)
+    return SimpleNamespace(
+        centers=centers,
+        station_counts=(41, 41, straight_count, 41, 41),
+        stations_m=s,
+    )
 
 
 PLAN = WaypointPlan(
@@ -40,6 +44,13 @@ class WaypointOverlayTest(unittest.TestCase):
         self.assertEqual(len(straight["points"]), 41)
         self.assertEqual(data["paths"][0]["clear_m"], 0.0)
         self.assertIsNone(data["paths"][0]["start_m"])
+
+    def test_overlay_carries_different_straight_and_turn_lengths(self):
+        paths = waypoint_overlay(planner(straight_count=51), PLAN)["paths"]
+        self.assertEqual(
+            [path["length_m"] for path in paths], [2.0, 2.0, 2.5, 2.0, 2.0]
+        )
+        self.assertEqual([len(path["points"]) for path in paths], [41, 41, 51, 41, 41])
 
     def test_bev_frame(self):
         x = -1 + (np.arange(40) + 0.5) * 0.05

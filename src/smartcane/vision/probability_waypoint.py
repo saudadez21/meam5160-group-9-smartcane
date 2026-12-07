@@ -14,6 +14,7 @@ from smartcane.vision.waypoint import (
     FOOTPRINT_RADIUS_M,
     LATEST_START_M,
     MIN_CLEAR_M,
+    PATH_LENGTH_M,
     STRAIGHT_PREFERENCE_M,
     PathScore,
     WaypointPlan,
@@ -28,6 +29,8 @@ SOFT_MARGIN_M = 0.13
 SWITCH_MARGIN_M = 0.20
 CONFIRM_NS = 200_000_000
 MAX_FRAME_GAP_NS = 500_000_000
+STRAIGHT_LOOKAHEAD_M = 2.50
+STRAIGHT_PATH = CURVATURES.index(0.0)
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,7 @@ class ProbabilityPlan:
 
 class ProbabilityWaypointPlanner(WaypointPlanner):
     def __init__(self, grid):
-        super().__init__(grid)
+        super().__init__(grid, straight_length_m=STRAIGHT_LOOKAHEAD_M)
         cells_per_station = max(
             len(cells) for path in self.footprints for cells in path
         )
@@ -74,7 +77,7 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
             start = end = None
             limit = "end"
             samples = []
-            for j, station in enumerate(self.stations_m):
+            for j, station in enumerate(self.stations_m[: self.station_counts[i]]):
                 if blocked[i, j]:
                     limit = "blocked"
                     break
@@ -96,7 +99,8 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
         return tuple(paths), costs
 
     def _choose(self, paths, costs):
-        longest = max(path.clear_m for path in paths)
+        comparable = [path.clear_within(PATH_LENGTH_M) for path in paths]
+        longest = max(comparable)
         if longest < MIN_CLEAR_M - EPSILON:
             limits = {path.limit for path in paths}
             if limits == {"blocked"}:
@@ -105,10 +109,16 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
             return WaypointPlan("stop", None, paths, reason)
         eligible = [
             i
-            for i, path in enumerate(paths)
-            if path.clear_m
-            >= max(MIN_CLEAR_M, longest - STRAIGHT_PREFERENCE_M) - EPSILON
+            for i, clear_m in enumerate(comparable)
+            if clear_m >= max(MIN_CLEAR_M, longest - STRAIGHT_PREFERENCE_M) - EPSILON
         ]
+        straight_end = paths[STRAIGHT_PATH].end_m
+        if (
+            STRAIGHT_PATH in eligible
+            and straight_end is not None
+            and straight_end >= STRAIGHT_LOOKAHEAD_M - EPSILON
+        ):
+            return WaypointPlan("go straight", STRAIGHT_PATH, paths)
         chosen = min(
             eligible,
             key=lambda i: (costs[i] + 0.06 * abs(CURVATURES[i]), abs(CURVATURES[i])),
@@ -139,11 +149,11 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
             self.resume_since = None
 
         previous = self.previous
-        longest = max(path.clear_m for path in plan.paths)
+        longest = max(path.clear_within(PATH_LENGTH_M) for path in plan.paths)
         if (
             previous is not None
             and DIRECTIONS[previous] != DIRECTIONS[selected]
-            and plan.paths[previous].clear_m
+            and plan.paths[previous].clear_within(PATH_LENGTH_M)
             >= max(MIN_CLEAR_M, longest - SWITCH_MARGIN_M) - EPSILON
         ):
             if self.pending != selected:

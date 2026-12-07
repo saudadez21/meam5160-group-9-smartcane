@@ -39,14 +39,14 @@ uv run --locked --extra stream smartcane connect --host 192.0.2.20
 The viewer can start before the server and reconnects after a lost connection.
 Press Q or Esc to exit. It shows the camera, segmentation and ground grid,
 with the selected route highlighted. Gray cells are unobserved. The display
-extends 4 m and the candidate paths extend up to 2 m. The server sends the
+extends 4 m and the usual candidate paths extend up to 2 m. The server sends the
 640 × 352 model-size image and the matching labels, BEV and path data.
 
 Set `outputs.speech` to `"client"`, `"board"`, or `"none"`. The speech output
 uses that machine's selected audio device. A stable direction can include
 the observed walkable distance. After a left or right cue, two consecutive
-straight decisions trigger a short "Straight" confirmation that can interrupt
-a direction cue. Stop announcements take priority. Use
+straight decisions trigger a priority "Straight" confirmation, followed by the
+clear distance when available. Stop announcements take priority. Use
 `smartcane connect --no-speak` to mute a viewer for one run.
 
 For a serial receiver, set `outputs.serial` to the device and
@@ -104,6 +104,11 @@ evidence to continue.
 The probability display extends from 0 to 4 m. Near cells remain gray until the
 camera or aligned history supplies an observation. Use this branch on both
 ends for the expanded WebSocket preview.
+
+The probability planner compares candidates over their first 2 m. It also
+checks the straight corridor out to 2.5 m. A fully clear extension gives
+straight priority among the candidates within 0.10 m of the best short-range
+coverage. The reported distance is the length of the continuous clear segment.
 
 The default `inference.bev_history_s` is 3 seconds. IMU orientation and tracked
 ground features align the history. An invalid pose or failed alignment clears

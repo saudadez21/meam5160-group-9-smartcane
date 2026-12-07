@@ -30,6 +30,11 @@ class PathScore:
             return 0.0
         return self.end_m - self.start_m
 
+    def clear_within(self, horizon_m):
+        if self.start_m is None or self.end_m is None:
+            return 0.0
+        return max(0.0, min(self.end_m, horizon_m) - self.start_m)
+
 
 @dataclass(frozen=True)
 class WaypointPlan:
@@ -40,10 +45,16 @@ class WaypointPlan:
 
 
 class WaypointPlanner:
-    def __init__(self, grid):
+    def __init__(self, grid, *, straight_length_m=PATH_LENGTH_M):
         self.grid = grid
-        samples = round(PATH_LENGTH_M / GRID_CELL_M)
-        self.stations_m = np.linspace(0.0, PATH_LENGTH_M, samples + 1)
+        path_lengths = tuple(
+            straight_length_m if curvature == 0 else PATH_LENGTH_M
+            for curvature in CURVATURES
+        )
+        self.station_counts = tuple(
+            round(length / GRID_CELL_M) + 1 for length in path_lengths
+        )
+        self.stations_m = GRID_CELL_M * np.arange(max(self.station_counts))
         self.centers = np.array([self._arc(k) for k in CURVATURES])
 
         half_cell = GRID_CELL_M / 2
@@ -75,7 +86,7 @@ class WaypointPlanner:
     def _score(self, labels, path, tof_blocked):
         start = end = None
         limit = "end"
-        for i, cells in enumerate(self.footprints[path]):
+        for i, cells in enumerate(self.footprints[path][: self.station_counts[path]]):
             s = float(self.stations_m[i])
             values = labels[cells]
             if tof_blocked[i] or np.any((values == 1) | (values == 2)):
