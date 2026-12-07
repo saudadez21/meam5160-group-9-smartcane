@@ -1,6 +1,7 @@
 import unittest
 
 from smartcane.speech import (
+    SpeechCue,
     SpeechOutput,
     SpeechPolicy,
     fresh_announcement,
@@ -11,9 +12,9 @@ from smartcane.speech import (
 def feed(policy, decisions, start=0.0, step=0.1, **extra):
     said = []
     for i, decision in enumerate(decisions):
-        words = policy.update(dict(extra, decision=decision), start + i * step)
-        if words:
-            said.append(words)
+        cue = policy.update(dict(extra, decision=decision), start + i * step)
+        if cue is not None:
+            said.append(cue.text)
     return said
 
 
@@ -68,6 +69,18 @@ class PolicyTest(unittest.TestCase):
         said = feed(policy, ["go straight"] * 5 + ["go left"] * 5)
         self.assertEqual(said, ["Straight", "Left"])
 
+    def test_return_to_straight_is_short_and_interruptible_after_two_frames(self):
+        for turn in ("go left", "go right"):
+            with self.subTest(turn=turn):
+                policy = SpeechPolicy()
+                feed(policy, [turn] * 3, waypoint_clear_m=1.2)
+                row = {"decision": "go straight", "waypoint_clear_m": 1.5}
+                self.assertIsNone(policy.update(row, 0.3))
+                self.assertIsNone(policy.update({"decision": turn}, 0.4))
+                self.assertIsNone(policy.update(row, 0.5))
+                self.assertEqual(policy.update(row, 0.6), SpeechCue("Straight", True))
+                self.assertIsNone(policy.update(row, 0.7))
+
     def test_clearance_changes_do_not_repeat_the_same_direction(self):
         policy = SpeechPolicy()
         self.assertEqual(
@@ -103,6 +116,18 @@ class OutputTest(unittest.TestCase):
             self.assertTrue(out.say("2"))
             self.assertFalse(out.say("2"))
             self.assertTrue(out.say("0", interrupt=True))
+
+    def test_correction_interrupts_turn_and_stop_has_priority(self):
+        with SpeechOutput(command=["sleep"]) as out:
+            turn = {"decision": "go left", "text": "2"}
+            straight = {"decision": "go straight", "text": "2", "interrupt": True}
+            stop = {"decision": "stop", "text": "2"}
+            self.assertTrue(out.announce(turn))
+            self.assertTrue(out.announce(straight))
+            self.assertTrue(out.announce(stop))
+            stop_process = out.process
+            self.assertFalse(out.announce(straight))
+            self.assertIs(out.process, stop_process)
 
 
 if __name__ == "__main__":

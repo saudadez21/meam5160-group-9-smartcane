@@ -1,8 +1,7 @@
 """Speak live decisions through the default audio output (e.g. Bluetooth AirPods).
 
-A decision is spoken only after it has held for a few frames and differs from the
-last spoken one, so frame-to-frame flicker stays silent. A held "stop" is repeated
-every few seconds and interrupts whatever is being said.
+A decision is spoken after it has held for a few frames. A return to straight
+after a turn gets a short confirmation. A held "stop" repeats every few seconds.
 """
 
 import math
@@ -10,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 
 PHRASES = {
     "go straight": "Straight",
@@ -19,6 +19,8 @@ PHRASES = {
 }
 HAZARD = re.compile(r"^(obstacle|step|drop)\b\s*([0-9.]+)?")
 MAX_SPEECH_AGE_S = 3.0
+TURN_DECISIONS = {"go left", "go right"}
+STRAIGHT_CONFIRM_FRAMES = 2
 
 
 def phrase_for(row):
@@ -68,6 +70,12 @@ def fresh_announcement(speech, queued_s=0.0):
     return None
 
 
+@dataclass(frozen=True)
+class SpeechCue:
+    text: str
+    interrupt: bool = False
+
+
 class SpeechPolicy:
     """Decide when to speak. Pure logic: feed it one row per frame."""
 
@@ -85,7 +93,13 @@ class SpeechPolicy:
             self.count += 1
         else:
             self.candidate, self.count = decision, 1
-        if decision not in PHRASES or self.count < self.stable_frames:
+        corrected = decision == "go straight" and self.spoken in TURN_DECISIONS
+        required_frames = (
+            min(STRAIGHT_CONFIRM_FRAMES, self.stable_frames)
+            if corrected
+            else self.stable_frames
+        )
+        if decision not in PHRASES or self.count < required_frames:
             return None
         repeat = (
             decision == "stop"
@@ -94,7 +108,9 @@ class SpeechPolicy:
         )
         if decision != self.spoken or repeat:
             self.spoken, self.spoken_at = decision, now_s
-            return phrase_for(row)
+            if corrected:
+                return SpeechCue(PHRASES[decision], interrupt=True)
+            return SpeechCue(phrase_for(row))
         return None
 
 
@@ -107,6 +123,7 @@ class SpeechOutput:
             command if command is not None else ("espeak-ng", "-s", "165")
         )
         self.process = None
+        self.speaking_stop = False
         env = dict(os.environ)
         if sys.platform != "win32":
             env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
@@ -129,10 +146,18 @@ class SpeechOutput:
             except subprocess.TimeoutExpired:
                 self.process.kill()
 
-    def say(self, text, interrupt=False):
+    def announce(self, event):
+        decision = event["decision"]
+        return self.say(
+            event["text"],
+            interrupt=decision == "go straight" and event.get("interrupt") is True,
+            stop=decision == "stop",
+        )
+
+    def say(self, text, interrupt=False, *, stop=False):
         """Start speaking text. Returns False when skipped because speech is busy."""
         if self.busy():
-            if not interrupt:
+            if not (stop or (interrupt and not self.speaking_stop)):
                 return False
             self._stop()
         command, env = [*self.command, text], self.env
@@ -157,4 +182,5 @@ class SpeechOutput:
             stderr=subprocess.DEVNULL,
             creationflags=flags,
         )
+        self.speaking_stop = stop
         return True
