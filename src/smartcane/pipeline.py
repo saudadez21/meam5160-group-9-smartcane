@@ -12,12 +12,15 @@ from smartcane.preview import TOF_MAX_FRAME_GAP_NS, PreviewFrame
 from smartcane.rendering import HORIZON_M, probability_colors
 from smartcane.vision.bev import (
     GRID_CELL_M,
+    GRID_NEAR_M,
+    PROBABILITY_GRID_NEAR_M,
     UNKNOWN,
     GroundGrid,
     MountCalibration,
     lane_decision,
 )
 from smartcane.vision.probability_bev import ProbabilityBEV
+from smartcane.vision.probability_waypoint import ProbabilityWaypointPlanner
 from smartcane.vision.segmentation_common import COLORS, MODEL_SIZE
 from smartcane.vision.tof_hazards import (
     LANES,
@@ -63,6 +66,7 @@ def waypoint_overlay(planner, plan):
     return {
         "decision": plan.decision,
         "selected": plan.selected,
+        "stop_reason": plan.stop_reason,
         "min_clear_m": MIN_CLEAR_M,
         "paths": paths,
     }
@@ -95,6 +99,7 @@ def process_frame(
     waypoint_planner=None,
     display_grid=None,
     probability_bev=None,
+    probability_planner=None,
     clock_ns=time.monotonic_ns,
 ):
     """Segment a frame, match its IMU pose and decide on a direction."""
@@ -117,8 +122,10 @@ def process_frame(
         "tof_center": None,
         "tof_right": None,
     }
-    if waypoint_planner is not None:
+    if waypoint_planner is not None or probability_planner is not None:
         row.update(waypoint_index=None, waypoint_clear_m=None)
+    if probability_planner is not None:
+        row["waypoint_stop_reason"] = None
     lookup = None
     try:
         orientation = imu.orientation_at(frame_ns)
@@ -138,27 +145,35 @@ def process_frame(
         row["pose_status"] = str(exc)
 
     started = time.monotonic_ns()
-    probability_preview = extras is not None and probability_bev is not None
-    if probability_preview:
+    need_probabilities = probability_bev is not None and (
+        extras is not None or probability_planner is not None
+    )
+    if need_probabilities:
         resized, logits = segmenter.predict_logits(raw)
         labels = logits.argmax(axis=0).astype(np.uint8)
     else:
         resized, labels = segmenter.predict(raw)
     row["infer_ms"] = round((time.monotonic_ns() - started) / 1e6, 1)
     display_lookup = None
-    if lookup is not None and extras is not None and display_grid is not None:
+    if (
+        lookup is not None
+        and display_grid is not None
+        and (extras is not None or need_probabilities)
+    ):
         display_lookup = display_grid.lookup(pose, MODEL_SIZE)
-        extras["display_bev"] = display_lookup.sample(labels, UNKNOWN)
-    if probability_preview:
+        if extras is not None:
+            extras["display_bev"] = display_lookup.sample(labels, UNKNOWN)
+    evidence = None
+    if need_probabilities:
         if display_lookup is None:
-            view, history_count = probability_bev.reset()
+            evidence = probability_bev.reset()
         else:
             world_from_ground = (
                 quaternion_rotation(orientation.quaternion)
                 @ mount.camera_to_imu
                 @ pose.rotation
             )
-            view, history_count = probability_bev.update(
+            evidence = probability_bev.update(
                 frame_ns,
                 resized,
                 labels,
@@ -167,7 +182,6 @@ def process_frame(
                 pose,
                 world_from_ground[:2, :2],
             )
-        extras.update(bev_probabilities=view, bev_history_frames=history_count)
     hazards = None
     if tof is not None:
         frames = tof.recent_frames()
@@ -191,14 +205,14 @@ def process_frame(
         row["left"], row["center"], row["right"] = [
             round(score, 3) if score is not None else None for score in scores
         ]
-        if waypoint_planner is None:
+        if waypoint_planner is None and probability_planner is None:
             row["camera_decision"] = lane_decision(scores, threshold)
             row["decision"] = (
                 fused_decision(scores, threshold, hazards)
                 if tof is not None
                 else row["camera_decision"]
             )
-        else:
+        elif waypoint_planner is not None:
             plan_lookup = lookup
             if waypoint_planner.grid is not grid:
                 plan_lookup = waypoint_planner.grid.lookup(pose, MODEL_SIZE)
@@ -216,6 +230,27 @@ def process_frame(
                 extras["waypoint"] = waypoint_overlay(waypoint_planner, plan)
             if plan.selected is not None:
                 row["waypoint_clear_m"] = round(plan.paths[plan.selected].clear_m, 2)
+
+    margin = None
+    if probability_planner is not None:
+        result = probability_planner.plan(evidence, frame_ns, hazards)
+        plan = result.waypoint
+        row.update(
+            camera_decision=result.camera_decision,
+            decision=plan.decision,
+            waypoint_index=plan.selected,
+            waypoint_stop_reason=plan.stop_reason,
+        )
+        if plan.selected is not None:
+            row["waypoint_clear_m"] = round(plan.paths[plan.selected].clear_m, 2)
+        if extras is not None:
+            extras["waypoint"] = waypoint_overlay(probability_planner, plan)
+        margin = result.margin
+    if evidence is not None and extras is not None:
+        extras.update(
+            bev_probabilities=evidence.preview(margin),
+            bev_history_frames=evidence.history_frames,
+        )
     row["frame_age_ms"] = round((clock_ns() - frame_ns) / 1e6, 1)
     return row, resized, labels, lookup
 
@@ -300,6 +335,7 @@ class Navigation:
         intrinsics = load_intrinsics(intrinsics_path)
         self.mount = MountCalibration.load(mount_path, intrinsics.digest)
         self.threshold = settings["threshold"]
+        probability = settings.get("bev_mode") == "probability"
         self.grid = GroundGrid(
             intrinsics.matrix,
             intrinsics.distortion,
@@ -312,15 +348,22 @@ class Navigation:
             IMAGE_SIZE,
             width_m=PLANNING_WIDTH_M,
             far_m=HORIZON_M,
+            near_m=PROBABILITY_GRID_NEAR_M if probability else GRID_NEAR_M,
         )
         self.blank = np.full(self.display_grid.shape, UNKNOWN, dtype=np.uint8)
         self.probability_bev = (
             ProbabilityBEV(self.display_grid, settings["bev_history_s"])
-            if settings.get("bev_mode") == "probability"
+            if probability
             else None
         )
+        waypoint = settings["policy"] == "waypoint"
         self.planner = (
-            WaypointPlanner(self.grid) if settings["policy"] == "waypoint" else None
+            WaypointPlanner(self.grid) if waypoint and not probability else None
+        )
+        self.probability_planner = (
+            ProbabilityWaypointPlanner(self.display_grid)
+            if waypoint and probability
+            else None
         )
         if settings["backend"] == "cpu":
             from smartcane.vision.segmentation_cpu import CpuSegmenter
@@ -330,7 +373,11 @@ class Navigation:
             from smartcane.vision.segmentation_npu import NpuSegmenter
 
             self.model = stack.enter_context(
-                NpuSegmenter(settings["npu_model"], settings["npu_library"])
+                NpuSegmenter(
+                    settings["npu_model"],
+                    settings["npu_library"],
+                    require_logits=probability,
+                )
             )
 
     def process(self, stamp, image, imu, tof, *, preview, recorded=False):
@@ -348,6 +395,7 @@ class Navigation:
             waypoint_planner=self.planner,
             display_grid=self.display_grid,
             probability_bev=self.probability_bev,
+            probability_planner=self.probability_planner,
             clock_ns=(lambda: stamp) if recorded else time.monotonic_ns,
         )
         return row, image, labels, lookup, extras

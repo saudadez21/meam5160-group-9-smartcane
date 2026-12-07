@@ -36,6 +36,7 @@ class WaypointPlan:
     decision: str
     selected: int | None
     paths: tuple[PathScore, ...]
+    stop_reason: str | None = None
 
 
 class WaypointPlanner:
@@ -90,19 +91,25 @@ class WaypointPlanner:
             end = s
         return PathScore(start, end, limit)
 
+    def hazard_stations(self, hazards):
+        blocked = np.zeros(self.inside.shape, dtype=bool)
+        x, y = np.moveaxis(self.centers, -1, 0)
+        for (_, left, right), hazard in zip(LANES, hazards, strict=True):
+            if hazard.kind is None:
+                continue
+            # A hazard has a forward distance and a lane. Check the full lane width.
+            dx = np.maximum(np.maximum(left - x, x - right), 0.0)
+            dy = y - hazard.distance_m
+            blocked |= dx**2 + dy**2 <= FOOTPRINT_RADIUS_M**2 + EPSILON
+        return blocked
+
     def plan(self, labels, hazards=None):
         """Score the first continuous observed segment of each camera-relative arc."""
-        blocked = np.zeros(self.inside.shape, dtype=bool)
-        if hazards is not None:
-            x, y = np.moveaxis(self.centers, -1, 0)
-            for (_, left, right), hazard in zip(LANES, hazards, strict=True):
-                if hazard.kind is None:
-                    continue
-                # The confirmed hazard has a forward distance and a lane, so the
-                # entire lane width at that distance is treated as potentially blocked.
-                dx = np.maximum(np.maximum(left - x, x - right), 0.0)
-                dy = y - hazard.distance_m
-                blocked |= dx**2 + dy**2 <= FOOTPRINT_RADIUS_M**2 + EPSILON
+        blocked = (
+            self.hazard_stations(hazards)
+            if hazards is not None
+            else np.zeros(self.inside.shape, dtype=bool)
+        )
 
         flat = labels.ravel()
         paths = tuple(self._score(flat, i, mask) for i, mask in enumerate(blocked))

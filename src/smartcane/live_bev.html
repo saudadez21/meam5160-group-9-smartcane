@@ -133,6 +133,11 @@
     return path.clear_m >= waypoint.min_clear_m - 1e-9 ? '#86efac' : '#fbbf24';
   }
 
+  const stopReasons = {
+    blocked: 'Blocked', coverage: 'Out of view', confidence: 'Low confidence',
+    confirming: 'Confirming', drop: 'Drop',
+  };
+
   // Draw the five arcs over the ground view part of the stitched preview image.
   function drawPaths(state) {
     const rect = canvas.getBoundingClientRect();
@@ -186,7 +191,8 @@
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
         ctx.lineWidth = index === waypoint.selected ? 8 : 6;
         stroke(path.start_m, path.end_m);
-        ctx.strokeStyle = pathColor(waypoint, index, path);
+        ctx.strokeStyle = state.bev_history_frames == null ?
+          pathColor(waypoint, index, path) : index === waypoint.selected ? '#60def4' : '#2d70d9';
         ctx.lineWidth = index === waypoint.selected ? 5 : 3;
         stroke(path.start_m, path.end_m);
       }
@@ -216,7 +222,7 @@
     waypointHint.hidden = !!waypoint || state.sequence === null;
     if (!waypoint) return;
     document.getElementById('min-clear').textContent = waypoint.min_clear_m.toFixed(1);
-    const limits = {end: 'Clear to 2 m', blocked: 'Blocked', coverage: 'Out of view'};
+    const limits = {end: 'Clear to 2 m', ...stopReasons};
     pathRows.replaceChildren(...waypoint.paths.map((path, index) => {
       const row = document.createElement('tr');
       if (index === waypoint.selected) row.className = 'selected';
@@ -254,10 +260,12 @@
         imageURL = nextURL;
         sequence = state.sequence;
         lastState = state;
-        status.textContent = state.pose_status === 'matched' ? state.decision : `BEV unknown: ${state.pose_status}`;
+        const reason = stopReasons[state.waypoint?.stop_reason];
+        status.textContent = state.pose_status === 'matched' ?
+          (reason ? `${state.decision} (${reason})` : state.decision) : `BEV unknown: ${state.pose_status}`;
         probabilityBEV.hidden = state.bev_history_frames == null;
         probabilityBEV.textContent = probabilityBEV.hidden ? '' :
-          `Ground view shows P(walkable). Faded cells use history from up to ${state.bev_history_frames} earlier frames.`;
+          'P(walkable). Shaded areas show obstacle margin. Gray cells are unobserved.';
         const fusion = state.tof_frames == null ? '' :
           ` | Camera only ${state.camera_decision} | ToF L/C/R ${state.tof_left ?? 'unknown'} / ` +
           `${state.tof_center ?? 'unknown'} / ${state.tof_right ?? 'unknown'}`;

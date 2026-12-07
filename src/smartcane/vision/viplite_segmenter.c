@@ -15,6 +15,8 @@ typedef struct {
     vip_buffer output;
     size_t input_bytes;
     size_t output_bytes;
+    float output_scale;
+    int32_t output_zero_point;
     bool initialized;
     bool prepared;
 } Segmenter;
@@ -118,14 +120,12 @@ Segmenter *smartcane_viplite_open(
     CHECK_VIP(vip_create_network(path, 0, VIP_CREATE_NETWORK_FROM_FILE,
                                  &segmenter->network));
 
-    float output_scale;
-    int32_t output_zero_point;
     if (!create_tensor_buffer(segmenter->network, false, width, height, 3,
                               &segmenter->input, input_scale, input_zero_point,
                               error, error_size) ||
         !create_tensor_buffer(segmenter->network, true, width, height, classes,
-                              &segmenter->output, &output_scale, &output_zero_point,
-                              error, error_size)) {
+                              &segmenter->output, &segmenter->output_scale,
+                              &segmenter->output_zero_point, error, error_size)) {
         goto failed;
     }
     segmenter->input_bytes = (size_t)width * height * 3;
@@ -139,6 +139,13 @@ Segmenter *smartcane_viplite_open(
 failed:
     smartcane_viplite_close(segmenter);
     return NULL;
+}
+
+void smartcane_viplite_output_quantization(
+    const Segmenter *segmenter, float *scale, int32_t *zero_point
+) {
+    *scale = segmenter->output_scale;
+    *zero_point = segmenter->output_zero_point;
 }
 
 bool smartcane_viplite_run(

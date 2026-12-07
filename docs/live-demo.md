@@ -88,14 +88,33 @@ uv run --locked --extra cpu smartcane render recordings/outdoor_004 \
 
 ### Probability BEV experiment
 
-Use `--config config/probability-bev.toml` with `replay` or `render`. The BEV
-displays walkable probability from the existing three-class ONNX model. Faded
-cells use aligned history and gray cells lack observations. The waypoint
-overlay shows the decision from the current frame's label map.
+Use `--config config/probability-bev.toml` with `start`, `replay`, or `render`.
+For CPU live use, install the `board`, `cpu`, and `stream` extras.
+On the Cubie, rebuild the [VIPLite shim](hardware.md#a733-viplite) and use
+`--config config/probability-bev-npu.toml` to run the same preview on the NPU.
 
-The default `inference.bev_history_s` is 3 seconds of recorded time. Set it to
-0 for a single-frame probability view. IMU orientation and tracked ground
-features align the history. An invalid pose or failed alignment clears it.
+The ground view applies the same color scale to current and aligned historical
+observations. Gray cells have no observations. Shading around obstacles shows
+the walking footprint and the extra clearance preferred by the planner.
+Solid portions of the five waypoint arcs show where each path has enough
+evidence to continue.
+
+The probability display extends from 0 to 4 m. Near cells remain gray until the
+camera or aligned history supplies an observation. Use this branch on both
+ends for the expanded WebSocket preview.
+
+The default `inference.bev_history_s` is 3 seconds. IMU orientation and tracked
+ground features align the history. An invalid pose or failed alignment clears
+it. The waypoint planner uses the current frame and cells corroborated by at
+least two aligned observations in the last 0.8 seconds. A clear current-frame
+obstacle stops a path even if it was previously clear. The planner requests
+STOP when all paths have less than 0.8 m of continuous walkable coverage, and
+reports whether the limit was a blockage or insufficient evidence. Set the
+history window to 0 to plan from a single probability frame.
+
+Offline exports use the preceding history window when available. Increasing the
+gap between exported frames leaves intermediate observations available to the
+planner. Live, replay and exported views display the same probability planner.
 
 ## Record while running
 

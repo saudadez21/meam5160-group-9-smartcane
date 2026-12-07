@@ -14,6 +14,7 @@ from smartcane.recording.reader import RecordedSession
 from smartcane.rendering import CANVAS_SIZE, render
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
+MIN_PROBABILITY_FPS = 10
 
 
 @contextmanager
@@ -86,21 +87,40 @@ def export(config, directory, output, *, start_at, seconds, fps):
         start_ns = None
         last = None
         next_slot = 0
-        for stamp, image in source.camera_frames(start=start_at, seconds=seconds):
-            if start_ns is None:
+        probability = nav.probability_bev is not None
+        history_s = config["inference"]["bev_history_s"] if probability else 0.0
+        warmup = min(start_at, history_s)
+        clip_start = source.origin_ns + round(start_at * 1e9)
+        sample_period_ns = round(1e9 / max(fps, MIN_PROBABILITY_FPS))
+        next_sample = clip_start - round(warmup * 1e9)
+        for stamp, image in source.camera_frames(
+            start=start_at - warmup,
+            seconds=None if seconds is None else seconds + warmup,
+        ):
+            if start_ns is None and stamp >= clip_start:
                 start_ns = stamp
-            slot = math.floor((stamp - start_ns) * fps / 1e9 + 1e-9)
-            # Choose the next frame at or after the next export slot.
-            if not still and slot < next_slot:
+            slot = (
+                math.floor((stamp - start_ns) * fps / 1e9 + 1e-9)
+                if start_ns is not None
+                else -1
+            )
+            write_frame = slot >= next_slot
+            if not write_frame and (not probability or stamp < next_sample):
                 continue
+            if stamp >= next_sample:
+                next_sample += (
+                    (stamp - next_sample) // sample_period_ns + 1
+                ) * sample_period_ns
             result = nav.process(
                 stamp,
                 image,
                 source,
                 source if fusion else None,
-                preview=True,
+                preview=write_frame or nav.probability_planner is None,
                 recorded=True,
             )
+            if not write_frame:
+                continue
             canvas = render(preview_frame(nav, result, {}))
             if still:
                 if not cv2.imwrite(str(pending), canvas):

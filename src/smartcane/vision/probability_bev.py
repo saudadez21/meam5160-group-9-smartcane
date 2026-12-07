@@ -11,7 +11,12 @@ from smartcane.vision.segmentation_common import COLORS
 
 OBSERVED = 1
 HISTORY = 2
+SOURCE_MASK = 0b11
+MARGIN_SHIFT = 2
+MARGIN_LEVELS = 63
 PREVIEW_CHANNELS = len(COLORS) + 1
+RECENT_HISTORY_NS = 800_000_000
+MIN_HISTORY_OBSERVATIONS = 2
 MIN_TRACKS = 8
 MAX_TRACK_ERROR_PX = 1.5
 MAX_GROUND_ERROR_M = 0.08
@@ -85,6 +90,25 @@ class Observation:
     reference_from_ground: np.ndarray
 
 
+@dataclass(frozen=True)
+class GroundEvidence:
+    current: np.ndarray
+    probabilities: np.ndarray
+    planning: np.ndarray
+    sources: np.ndarray
+    history_frames: int
+
+    def preview(self, margin=None):
+        tile = np.empty((*self.sources.shape, PREVIEW_CHANNELS), dtype=np.uint8)
+        tile[..., :-1] = np.rint(np.clip(self.probabilities, 0, 1) * 255)
+        tile[..., -1] = self.sources
+        if margin is not None:
+            # Keep provenance in the low bits and carry the margin in the same byte.
+            levels = np.where(self.sources, np.rint(margin * MARGIN_LEVELS), 0)
+            tile[..., -1] |= levels.astype(np.uint8) << MARGIN_SHIFT
+        return tile
+
+
 class ProbabilityHistory:
     def __init__(self, grid, seconds):
         self.window_ns = round(seconds * 1e9)
@@ -114,6 +138,8 @@ class ProbabilityHistory:
             self.current_from_reference = np.eye(3)
 
         accumulated = np.zeros_like(current)
+        recent = np.zeros_like(current)
+        recent_count = np.zeros(current.shape[:2], dtype=np.uint16)
         size = current.shape[1::-1]
         for observation in self.observations:
             pixel_transform = (
@@ -129,7 +155,11 @@ class ProbabilityHistory:
                 flags=cv2.INTER_NEAREST,
             )
             age = stamp - observation.timestamp_ns
-            accumulated += aligned * (1 - age / self.window_ns)
+            weighted = aligned * (1 - age / self.window_ns)
+            accumulated += weighted
+            if age <= RECENT_HISTORY_NS:
+                recent += weighted
+                recent_count += aligned.sum(axis=2) > 0
 
         mass = accumulated.sum(axis=2)
         remembered = mass > 0
@@ -139,18 +169,22 @@ class ProbabilityHistory:
         both = remembered & observed
         accumulated[both] = (current[both] + accumulated[both]) * 0.5
         accumulated[observed & ~remembered] = current[observed & ~remembered]
-        preview = np.empty((*observed.shape, PREVIEW_CHANNELS), dtype=np.uint8)
-        preview[..., :-1] = np.rint(np.clip(accumulated, 0, 1) * 255)
-        preview[..., -1] = np.where(
-            observed, OBSERVED, np.where(remembered, HISTORY, 0)
+        sources = np.where(observed, OBSERVED, np.where(remembered, HISTORY, 0)).astype(
+            np.uint8
         )
 
+        trusted = recent_count >= MIN_HISTORY_OBSERVATIONS
+        recent[trusted] /= recent[trusted].sum(axis=1, keepdims=True)
+        planning = current.copy()
+        planning[trusted] = recent[trusted]
+        both_recent = trusted & observed
+        planning[both_recent] = (current[both_recent] + recent[both_recent]) * 0.5
         history_count = len(self.observations)
         if self.window_ns:
             self.observations.append(
                 Observation(stamp, current, np.linalg.inv(self.current_from_reference))
             )
-        return preview, history_count
+        return GroundEvidence(current, accumulated, planning, sources, history_count)
 
 
 class ProbabilityBEV:
@@ -158,12 +192,14 @@ class ProbabilityBEV:
         self.grid = grid
         self.history = ProbabilityHistory(grid, seconds)
         self.previous = None
-        self.blank = np.zeros((*grid.shape, PREVIEW_CHANNELS), dtype=np.uint8)
+        empty = np.zeros((*grid.shape, len(COLORS)), dtype=np.float32)
+        sources = np.zeros(grid.shape, dtype=np.uint8)
+        self.blank = GroundEvidence(empty, empty, empty, sources, 0)
 
     def reset(self):
         self.history.clear()
         self.previous = None
-        return self.blank, 0
+        return self.blank
 
     def update(self, stamp, resized, labels, logits, lookup, pose, world_from_ground):
         probabilities = project_probabilities(logits, lookup)

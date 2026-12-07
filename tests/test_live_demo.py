@@ -8,7 +8,8 @@ from threading import Event, Thread
 
 import numpy as np
 
-from smartcane.rendering import CANVAS_SIZE, render
+from smartcane.rendering import CANVAS_SIZE, UNKNOWN_COLOR, probability_colors, render
+from smartcane.vision.probability_bev import HISTORY, MARGIN_SHIFT, OBSERVED
 
 if importlib.util.find_spec("websockets") is None:
     raise unittest.SkipTest("Install the stream extra for WebSocket tests")
@@ -46,6 +47,16 @@ def demo_frame():
 
 
 class DemoTest(unittest.TestCase):
+    def test_probability_palette_only_grays_unobserved_cells(self):
+        tile = np.array(
+            [[[229, 16, 10, OBSERVED], [229, 16, 10, HISTORY], [229, 16, 10, 0]]],
+            dtype=np.uint8,
+        )
+        colors = probability_colors(tile)
+        np.testing.assert_array_equal(colors[0, 0], colors[0, 1])
+        np.testing.assert_array_equal(colors[0, 2], UNKNOWN_COLOR)
+        self.assertGreater(int(colors[0, 1, 1]), int(colors[0, 1, 2]))
+
     def test_wire_frame_keeps_model_resolution_and_lossless_labels(self):
         frame = demo_frame()
         extra_rows = BEV_SHAPE[0] - LEGACY_BEV_SHAPE[0]
@@ -86,15 +97,50 @@ class DemoTest(unittest.TestCase):
 
     def test_wire_frame_preserves_probability_and_visibility(self):
         probabilities = np.zeros(PROBABILITY_BEV_SHAPE, dtype=np.uint8)
-        probabilities[3, 4] = [229, 16, 10, 2]
-        frame = replace(demo_frame(), bev_probabilities=probabilities)
+        probabilities[-1, :] = [229, 16, 10, HISTORY]
+        probabilities[-1, 0, -1] |= 18 << MARGIN_SHIFT
+        frame = replace(
+            demo_frame(),
+            bev=np.full(PROBABILITY_BEV_SHAPE[:2], 255, dtype=np.uint8),
+            bev_probabilities=probabilities,
+        )
         payload = encode_frame(frame, 70)
         decoded = decode_frame(payload)
         np.testing.assert_array_equal(decoded.bev, frame.bev)
         np.testing.assert_array_equal(decoded.bev_probabilities, probabilities)
-        self.assertEqual(render(decoded).shape, (*CANVAS_SIZE[::-1], 3))
+        colors = probability_colors(decoded.bev_probabilities)
+        self.assertGreater(colors[-1, 0, 2], colors[-1, 1, 2])
+        canvas = render(decoded)
+        self.assertEqual(canvas.shape, (*CANVAS_SIZE[::-1], 3))
+        self.assertGreater(int(canvas[398, 600, 1]), int(canvas[398, 600, 2]))
+        np.testing.assert_array_equal(canvas[380, 600], [56, 56, 56])
         with self.assertRaises(ValueError):
             decode_frame(payload[:-1])
+
+    def test_legacy_probability_preview_keeps_its_original_near_edge(self):
+        probabilities = np.zeros(PROBABILITY_BEV_SHAPE, dtype=np.uint8)
+        probabilities[BEV_SHAPE[0] - 1, :] = [255, 0, 0, 1]
+        frame = replace(
+            demo_frame(),
+            bev=np.full(PROBABILITY_BEV_SHAPE[:2], 255, dtype=np.uint8),
+            bev_probabilities=probabilities,
+        )
+        payload = encode_frame(frame, 70)
+        header_size, jpeg_size, label_size = HEADER.unpack_from(payload)
+        header_end = HEADER.size + header_size
+        bev_start = header_end + jpeg_size + label_size
+        head = payload[:bev_start].replace(b'"version":4', b'"version":3', 1)
+        original = (
+            head
+            + frame.bev[: BEV_SHAPE[0]].tobytes()
+            + probabilities[: BEV_SHAPE[0]].tobytes()
+        )
+        decoded = decode_frame(original)
+        self.assertEqual(decoded.bev.shape, BEV_SHAPE)
+        np.testing.assert_array_equal(
+            decoded.bev_probabilities, probabilities[: BEV_SHAPE[0]]
+        )
+        np.testing.assert_array_equal(render(decoded)[398, 600], [56, 56, 56])
 
     def test_slow_viewer_receives_only_the_latest_frame(self):
         try:

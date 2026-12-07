@@ -10,6 +10,7 @@ from smartcane.geometry import camera_tilt, quaternion_rotation
 UNKNOWN = 255
 GRID_CELL_M = 0.05
 GRID_NEAR_M = 0.3
+PROBABILITY_GRID_NEAR_M = 0.0
 GRID_FAR_M = 2.5
 GRID_WIDTH_M = 2.0
 
@@ -86,11 +87,18 @@ class GridSamples:
 
 class GroundGrid:
     def __init__(
-        self, matrix, distortion, raw_size, *, width_m=GRID_WIDTH_M, far_m=GRID_FAR_M
+        self,
+        matrix,
+        distortion,
+        raw_size,
+        *,
+        width_m=GRID_WIDTH_M,
+        far_m=GRID_FAR_M,
+        near_m=GRID_NEAR_M,
     ):
         self.matrix, self.distortion, self.raw_size = matrix, distortion, raw_size
         cols = round(width_m / GRID_CELL_M)
-        rows = round((far_m - GRID_NEAR_M) / GRID_CELL_M)
+        rows = round((far_m - near_m) / GRID_CELL_M)
         self.x = -cols * GRID_CELL_M / 2 + (np.arange(cols) + 0.5) * GRID_CELL_M
         self.y = far_m - (np.arange(rows) + 0.5) * GRID_CELL_M
         x, y = np.meshgrid(self.x, self.y)

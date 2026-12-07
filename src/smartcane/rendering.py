@@ -3,8 +3,8 @@
 import cv2
 import numpy as np
 
-from smartcane.vision.bev import GRID_NEAR_M
-from smartcane.vision.probability_bev import HISTORY
+from smartcane.vision.bev import GRID_CELL_M
+from smartcane.vision.probability_bev import MARGIN_LEVELS, MARGIN_SHIFT, SOURCE_MASK
 from smartcane.vision.segmentation_common import COLORS
 from smartcane.vision.waypoint import PATH_LENGTH_M, PLANNING_WIDTH_M
 
@@ -17,17 +17,25 @@ PALETTE[: len(COLORS)] = COLORS
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 CHOICES = (("LEFT", "go left"), ("FRONT", "go straight"), ("RIGHT", "go right"))
 HORIZON_M = 4.0
+STOP_REASONS = {
+    "blocked": "Blocked",
+    "coverage": "Out of view",
+    "confidence": "Low confidence",
+    "confirming": "Confirming",
+    "drop": "Drop",
+}
 
 
 def probability_colors(cells):
-    """Render P(walkable); dim cells supported exclusively by earlier frames."""
+    """Color observed cells by walkable score and unobserved cells gray."""
     walkable = cells[..., :1].astype(np.float32) / 255
     low = np.array([52, 66, 218], dtype=np.float32)
     high = np.array([74, 210, 55], dtype=np.float32)
     colors = low + walkable * (high - low)
-    states = cells[..., -1]
-    colors[states == HISTORY] = (colors[states == HISTORY] + UNKNOWN_COLOR) * 0.5
-    colors[states == 0] = UNKNOWN_COLOR
+    flags = cells[..., -1]
+    margin = (flags[..., None] >> MARGIN_SHIFT).astype(np.float32) / MARGIN_LEVELS
+    colors += margin * (np.array([88, 153, 249], dtype=np.float32) - colors)
+    colors[(flags & SOURCE_MASK) == 0] = UNKNOWN_COLOR
     return colors.astype(np.uint8)
 
 
@@ -91,12 +99,12 @@ def render(frame):
 
     panel = canvas[16:400, 448:832]
     panel[:] = UNKNOWN_COLOR
-    near_row = round(MAP_SIZE * (1 - GRID_NEAR_M / HORIZON_M))
     ground = (
         probability_colors(frame.bev_probabilities)
         if frame.bev_probabilities is not None
         else PALETTE[frame.bev]
     )
+    near_row = round(MAP_SIZE * ground.shape[0] * GRID_CELL_M / HORIZON_M)
     panel[:near_row] = cv2.resize(
         ground,
         (MAP_SIZE, near_row),
@@ -126,11 +134,18 @@ def render(frame):
         cv2.putText(
             canvas, "Unknown", (603, 497), FONT, 0.48, (191, 198, 208), 1, cv2.LINE_AA
         )
+    if (
+        plan
+        and decision == "stop"
+        and (reason := STOP_REASONS.get(plan.get("stop_reason")))
+    ):
+        cv2.putText(
+            canvas, reason, (711, 466), FONT, 0.43, (191, 198, 208), 1, cv2.LINE_AA
+        )
     if frame.bev_probabilities is not None:
-        past = frame.metadata.get("bev_history_frames", 0)
         cv2.putText(
             canvas,
-            f"P(walkable)   Dim: history   Earlier frames: {past}",
+            "P(walkable)   Shaded: margin   Gray: unobserved",
             (454, 518),
             FONT,
             0.43,
