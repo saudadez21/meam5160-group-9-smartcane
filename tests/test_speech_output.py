@@ -84,6 +84,23 @@ class PolicyTest(unittest.TestCase):
                 )
                 self.assertIsNone(policy.update(row, 0.7))
 
+    def test_stable_turn_only_interrupts_straight_with_limited_clearance(self):
+        for clear_m, interrupt in ((1.2, True), (1.21, False), (None, False)):
+            with self.subTest(clear_m=clear_m):
+                policy = SpeechPolicy()
+                feed(policy, ["go straight"] * 3)
+                row = {
+                    "decision": "go right",
+                    "waypoint_clear_m": 1.5,
+                    "waypoint_straight_clear_m": clear_m,
+                }
+                self.assertIsNone(policy.update(row, 0.3))
+                self.assertIsNone(policy.update(row, 0.4))
+                self.assertEqual(
+                    policy.update(row, 0.5),
+                    SpeechCue("Right. 1.5 meters clear", interrupt),
+                )
+
     def test_clearance_changes_do_not_repeat_the_same_direction(self):
         policy = SpeechPolicy()
         self.assertEqual(
@@ -131,6 +148,17 @@ class OutputTest(unittest.TestCase):
             stop_process = out.process
             self.assertFalse(out.announce(straight))
             self.assertIs(out.process, stop_process)
+
+    def test_priority_turn_interrupts_straight_but_waits_for_other_turn_or_stop(self):
+        with SpeechOutput(command=["sleep"]) as out:
+            straight = {"decision": "go straight", "text": "2"}
+            left = {"decision": "go left", "text": "2", "interrupt": True}
+            right = dict(left, decision="go right")
+            self.assertTrue(out.announce(straight))
+            self.assertTrue(out.announce(left))
+            self.assertFalse(out.announce(right))
+            self.assertTrue(out.announce({"decision": "stop", "text": "2"}))
+            self.assertFalse(out.announce(right))
 
 
 if __name__ == "__main__":

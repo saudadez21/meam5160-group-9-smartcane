@@ -15,6 +15,7 @@ from smartcane.vision.waypoint import (
     LATEST_START_M,
     MIN_CLEAR_M,
     PATH_LENGTH_M,
+    STRAIGHT_PATH,
     STRAIGHT_PREFERENCE_M,
     PathScore,
     WaypointPlan,
@@ -30,7 +31,6 @@ SWITCH_MARGIN_M = 0.20
 CONFIRM_NS = 200_000_000
 MAX_FRAME_GAP_NS = 500_000_000
 STRAIGHT_LOOKAHEAD_M = 2.50
-STRAIGHT_PATH = CURVATURES.index(0.0)
 
 
 @dataclass(frozen=True)
