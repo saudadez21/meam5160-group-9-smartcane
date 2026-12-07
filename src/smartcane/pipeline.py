@@ -30,6 +30,7 @@ from smartcane.vision.waypoint import (
     MIN_CLEAR_M,
     PLANNING_WIDTH_M,
     STRAIGHT_LOOKAHEAD_M,
+    STRAIGHT_PATH,
     WaypointPlanner,
 )
 
@@ -119,7 +120,9 @@ def process_frame(
         "tof_right": None,
     }
     if waypoint_planner is not None:
-        row.update(waypoint_index=None, waypoint_clear_m=None)
+        row.update(
+            waypoint_index=None, waypoint_clear_m=None, waypoint_straight_clear_m=None
+        )
     lookup = None
     try:
         orientation = imu.orientation_at(frame_ns)
@@ -191,6 +194,9 @@ def process_frame(
             row["camera_decision"] = camera_plan.decision
             row["decision"] = plan.decision
             row["waypoint_index"] = plan.selected
+            row["waypoint_straight_clear_m"] = round(
+                plan.paths[STRAIGHT_PATH].clear_m, 2
+            )
             if extras is not None:
                 extras["waypoint"] = waypoint_overlay(waypoint_planner, plan)
             if plan.selected is not None:

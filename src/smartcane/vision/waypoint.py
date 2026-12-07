@@ -9,6 +9,7 @@ from smartcane.vision.tof_hazards import LANES
 
 PLANNING_WIDTH_M = 4.0
 CURVATURES = (-0.50, -0.25, 0.0, 0.25, 0.50)
+STRAIGHT_PATH = CURVATURES.index(0.0)
 DIRECTIONS = ("go left", "go left", "go straight", "go right", "go right")
 PATH_LENGTH_M = 2.0
 STRAIGHT_LOOKAHEAD_M = 2.50
