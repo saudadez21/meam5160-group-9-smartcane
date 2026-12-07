@@ -7,6 +7,11 @@ import cv2
 import numpy as np
 
 from smartcane.vision.bev import GRID_CELL_M, GroundPose
+from smartcane.vision.ground_occlusion import (
+    GROUND_CONFIDENCE,
+    OBSTACLE_CONFIDENCE,
+    GroundOcclusion,
+)
 from smartcane.vision.segmentation_common import COLORS
 
 OBSERVED = 1
@@ -97,6 +102,7 @@ class GroundEvidence:
     planning: np.ndarray
     sources: np.ndarray
     history_frames: int
+    trimmed: np.ndarray | None = None
 
     def preview(self, margin=None):
         tile = np.empty((*self.sources.shape, PREVIEW_CHANNELS), dtype=np.uint8)
@@ -123,7 +129,7 @@ class ProbabilityHistory:
         self.observations.clear()
         self.current_from_reference = np.eye(3)
 
-    def update(self, stamp, current, motion):
+    def update(self, stamp, current, motion, *, trimmed=None, foreground=None):
         if motion is None or (
             self.observations and stamp <= self.observations[-1].timestamp_ns
         ):
@@ -140,6 +146,7 @@ class ProbabilityHistory:
         accumulated = np.zeros_like(current)
         recent = np.zeros_like(current)
         recent_count = np.zeros(current.shape[:2], dtype=np.uint16)
+        visible_ground = current[..., :2].sum(axis=2) >= GROUND_CONFIDENCE
         size = current.shape[1::-1]
         for observation in self.observations:
             pixel_transform = (
@@ -154,6 +161,12 @@ class ProbabilityHistory:
                 size,
                 flags=cv2.INTER_NEAREST,
             )
+            if trimmed is not None:
+                aligned[trimmed] = 0
+            if foreground is not None:
+                aligned[foreground] = 0
+            # Ground seen now supersedes an older obstacle at the same position.
+            aligned[visible_ground & (aligned[..., 2] >= OBSTACLE_CONFIDENCE)] = 0
             age = stamp - observation.timestamp_ns
             weighted = aligned * (1 - age / self.window_ns)
             accumulated += weighted
@@ -184,12 +197,15 @@ class ProbabilityHistory:
             self.observations.append(
                 Observation(stamp, current, np.linalg.inv(self.current_from_reference))
             )
-        return GroundEvidence(current, accumulated, planning, sources, history_count)
+        return GroundEvidence(
+            current, accumulated, planning, sources, history_count, trimmed
+        )
 
 
 class ProbabilityBEV:
     def __init__(self, grid, seconds):
         self.grid = grid
+        self.occlusion = GroundOcclusion(grid)
         self.history = ProbabilityHistory(grid, seconds)
         self.previous = None
         empty = np.zeros((*grid.shape, len(COLORS)), dtype=np.float32)
@@ -203,11 +219,21 @@ class ProbabilityBEV:
 
     def update(self, stamp, resized, labels, logits, lookup, pose, world_from_ground):
         probabilities = project_probabilities(logits, lookup)
+        observation = self.occlusion.apply(probabilities)
+        trimmed = observation.trimmed
+        foreground = observation.foreground
         if not self.history.window_ns:
-            return self.history.update(stamp, probabilities, None)
+            return self.history.update(
+                stamp,
+                observation.probabilities,
+                None,
+                trimmed=trimmed,
+                foreground=foreground,
+            )
 
         mask = np.zeros_like(labels)
-        mask[lookup.y, lookup.x] = 255
+        ground = ~(trimmed | foreground).ravel()[lookup.cells]
+        mask[lookup.y[ground], lookup.x[ground]] = 255
         mask = cv2.dilate(mask, np.ones((9, 9), dtype=np.uint8))
         mask[labels == 2] = 0
         current = GroundView(
@@ -219,4 +245,10 @@ class ProbabilityBEV:
             if 0 < age < self.history.window_ns:
                 motion = estimate_motion(self.grid, self.previous, current)
         self.previous = current
-        return self.history.update(stamp, probabilities, motion)
+        return self.history.update(
+            stamp,
+            observation.probabilities,
+            motion,
+            trimmed=trimmed,
+            foreground=foreground,
+        )

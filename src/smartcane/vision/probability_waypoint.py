@@ -67,7 +67,7 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
         self.last_stamp = None
         self.paused = False
 
-    def _score_corridor(self, blocked, covered, confident, station_cost):
+    def _score_corridor(self, blocked, trimmed, covered, confident, station_cost):
         paths = []
         costs = []
         for i in range(len(CURVATURES)):
@@ -77,6 +77,9 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
             for j, station in enumerate(self.stations_m):
                 if blocked[i, j]:
                     limit = "blocked"
+                    break
+                if trimmed[i, j]:
+                    limit = "coverage"
                     break
                 if not covered[i, j]:
                     if start is None and station < LATEST_START_M - EPSILON:
@@ -184,8 +187,13 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
         )
         cost += 0.30 * edge[self.rows, self.columns]
         blocked = np.any(self.footprint_cells & hard.ravel()[self.cells], axis=2)
+        trimmed = (
+            evidence.trimmed[self.rows, self.columns]
+            if evidence.trimmed is not None
+            else np.zeros_like(blocked)
+        )
 
-        paths, costs = self._score_corridor(blocked, covered, confident, cost)
+        paths, costs = self._score_corridor(blocked, trimmed, covered, confident, cost)
         camera_plan = plan = self._choose(paths, costs)
         use_tof = hazards is not None and any(
             hazard.kind is not None for hazard in hazards
@@ -193,6 +201,7 @@ class ProbabilityWaypointPlanner(WaypointPlanner):
         if use_tof:
             paths, costs = self._score_corridor(
                 blocked | self.hazard_stations(hazards),
+                trimmed,
                 covered,
                 confident,
                 cost,

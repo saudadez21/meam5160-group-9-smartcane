@@ -99,6 +99,11 @@ the walking footprint and the extra clearance preferred by the planner.
 Solid portions of the five waypoint arcs show where each path has enough
 evidence to continue.
 
+Along each ground ray, only the first 15 cm of each connected obstacle
+projection contributes obstacle evidence. Its trimmed tail stays gray and is
+excluded from history fusion. Visible ground and separate obstacles on the
+same ray keep their observations. The band is an assumed projection thickness.
+
 The probability display extends from 0 to 4 m. Near cells remain gray until the
 camera or aligned history supplies an observation. Use this branch on both
 ends for the expanded WebSocket preview.
