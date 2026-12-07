@@ -161,7 +161,8 @@
     for (const index of order) {
       const path = waypoint.paths[index];
       const points = path.points;
-      const step = 2.0 / (points.length - 1);
+      const length = path.length_m ?? 2.0;
+      const step = length / (points.length - 1);
       const at = station => points[Math.min(points.length - 1, Math.max(0, Math.round(station / step)))];
       const stroke = (from, to) => {
         ctx.beginPath();
@@ -178,7 +179,7 @@
       ctx.setLineDash([4, 5]);
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.75)';
       ctx.lineWidth = 1.5;
-      stroke(0, 2.0);
+      stroke(0, length);
       ctx.setLineDash([]);
       if (path.start_m !== null && path.end_m !== null) {
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
@@ -214,7 +215,7 @@
     waypointHint.hidden = !!waypoint || state.sequence === null;
     if (!waypoint) return;
     document.getElementById('min-clear').textContent = waypoint.min_clear_m.toFixed(1);
-    const limits = {end: 'Clear to 2 m', blocked: 'Blocked', coverage: 'Out of view'};
+    const limits = {blocked: 'Blocked', coverage: 'Out of view'};
     pathRows.replaceChildren(...waypoint.paths.map((path, index) => {
       const row = document.createElement('tr');
       if (index === waypoint.selected) row.className = 'selected';
@@ -223,13 +224,15 @@
       const clear = document.createElement('td');
       const bar = document.createElement('span');
       bar.className = 'bar';
-      bar.style.width = `${Math.round(path.clear_m / 2.0 * 90)}px`;
+      const length = path.length_m ?? 2.0;
+      bar.style.width = `${Math.round(path.clear_m / length * 90)}px`;
       bar.style.background = pathColor(waypoint, index, path);
       clear.append(bar, `${path.clear_m.toFixed(2)} m`);
       const tag = document.createElement('td');
       const chip = document.createElement('span');
       chip.className = `tag ${path.limit === 'end' ? 'ok' : path.limit}`;
-      chip.textContent = limits[path.limit] || path.limit;
+      chip.textContent = path.limit === 'end'
+        ? `Clear to ${length} m` : limits[path.limit] || path.limit;
       tag.append(chip);
       row.append(name, clear, tag);
       return row;

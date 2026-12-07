@@ -6,7 +6,12 @@ import numpy as np
 
 from smartcane.vision.bev import UNKNOWN, GroundGrid
 from smartcane.vision.tof_hazards import LaneHazard
-from smartcane.vision.waypoint import PLANNING_WIDTH_M, WaypointPlanner
+from smartcane.vision.waypoint import (
+    PATH_LENGTH_M,
+    PLANNING_WIDTH_M,
+    STRAIGHT_LOOKAHEAD_M,
+    WaypointPlanner,
+)
 
 
 class WaypointTest(unittest.TestCase):
@@ -27,6 +32,30 @@ class WaypointTest(unittest.TestCase):
         straight = plan.paths[2]
         self.assertAlmostEqual(straight.start_m, 0.60)
         self.assertAlmostEqual(straight.clear_m, 1.40)
+
+    def test_label_grid_extends_only_straight_and_keeps_a_distant_barrier(self):
+        grid = GroundGrid(
+            np.eye(3), np.zeros(5), (1280, 720), width_m=PLANNING_WIDTH_M, far_m=4.0
+        )
+        planner = WaypointPlanner(grid, straight_length_m=STRAIGHT_LOOKAHEAD_M)
+        labels = np.zeros(grid.shape, dtype=np.uint8)
+        plan = planner.plan(labels)
+        self.assertEqual(plan.decision, "go straight")
+        self.assertEqual(
+            [path.end_m for path in plan.paths],
+            [
+                PATH_LENGTH_M,
+                PATH_LENGTH_M,
+                STRAIGHT_LOOKAHEAD_M,
+                PATH_LENGTH_M,
+                PATH_LENGTH_M,
+            ],
+        )
+        labels[np.argmin(abs(grid.y - 2.45))] = 2
+        straight = planner.plan(labels).paths[2]
+        self.assertEqual(straight.limit, "blocked")
+        self.assertGreater(straight.end_m, PATH_LENGTH_M)
+        self.assertLess(straight.end_m, STRAIGHT_LOOKAHEAD_M)
 
     def test_selects_longer_arc_around_obstacle(self):
         self.labels[

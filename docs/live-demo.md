@@ -39,14 +39,14 @@ uv run --locked --extra stream smartcane connect --host 192.0.2.20
 The viewer can start before the server and reconnects after a lost connection.
 Press Q or Esc to exit. It shows the camera, segmentation and ground grid,
 with the selected route highlighted. Gray cells are unobserved. The display
-extends 4 m and the candidate paths extend up to 2 m. The server sends the
+extends 4 m. Turn candidates extend 2 m and straight extends 2.5 m. The server sends the
 640 × 352 model-size image and the matching labels, BEV and path data.
 
 Set `outputs.speech` to `"client"`, `"board"`, or `"none"`. The speech output
 uses that machine's selected audio device. A stable direction can include
 the observed walkable distance. After a left or right cue, two consecutive
-straight decisions trigger a short "Straight" confirmation that can interrupt
-a direction cue. Stop announcements take priority. Use
+straight decisions trigger a priority "Straight" confirmation, followed by the
+clear distance when available. Stop announcements take priority. Use
 `smartcane connect --no-speak` to mute a viewer for one run.
 
 For a serial receiver, set `outputs.serial` to the device and
@@ -60,9 +60,11 @@ The projection assumes the cane tip is on the floor. See the
 development previews.
 
 The waypoint policy evaluates a 0.56 m wide corridor along each candidate.
-It requires at least 0.8 m of continuous observed walkable ground. Paths
-within 0.10 m of the longest qualifying path favor gentler turns. When ToF
-fusion is enabled, a confirmed center drop-off forces `stop`.
+It requires at least 0.8 m of continuous observed walkable ground. It compares
+the first 2 m of each candidate and favors gentler turns within 0.10 m of the
+longest qualifying path. The straight extension contributes to the reported
+clear distance. When ToF fusion is enabled, a confirmed center drop-off forces
+`stop`.
 
 ## Replay or export a recording
 

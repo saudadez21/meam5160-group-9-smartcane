@@ -1,7 +1,7 @@
 """Speak live decisions through the default audio output (e.g. Bluetooth AirPods).
 
 A decision is spoken after it has held for a few frames. A return to straight
-after a turn gets a short confirmation. A held "stop" repeats every few seconds.
+after a turn gets a priority confirmation. A held "stop" repeats every few seconds.
 """
 
 import math
@@ -108,9 +108,7 @@ class SpeechPolicy:
         )
         if decision != self.spoken or repeat:
             self.spoken, self.spoken_at = decision, now_s
-            if corrected:
-                return SpeechCue(PHRASES[decision], interrupt=True)
-            return SpeechCue(phrase_for(row))
+            return SpeechCue(phrase_for(row), interrupt=corrected)
         return None
 
 

@@ -29,6 +29,7 @@ from smartcane.vision.waypoint import (
     CURVATURES,
     MIN_CLEAR_M,
     PLANNING_WIDTH_M,
+    STRAIGHT_LOOKAHEAD_M,
     WaypointPlanner,
 )
 
@@ -49,10 +50,12 @@ def waypoint_overlay(planner, plan):
     for index, (points, score) in enumerate(
         zip(planner.centers, plan.paths, strict=True)
     ):
+        count = planner.station_counts[index]
         paths.append(
             {
                 "curvature": CURVATURES[index],
-                "points": np.round(points, 3).tolist(),
+                "points": np.round(points[:count], 3).tolist(),
+                "length_m": float(planner.stations_m[count - 1]),
                 "start_m": score.start_m,
                 "end_m": score.end_m,
                 "clear_m": round(score.clear_m, 2),
@@ -157,10 +160,10 @@ def process_frame(
                     points, tentative = tof_ground_points(nearest, tof_pose)
                     extras["tof_points"] = points[~tentative]
     if lookup is not None:
+        display_lookup = None
         if extras is not None and display_grid is not None:
-            extras["display_bev"] = display_grid.lookup(pose, MODEL_SIZE).sample(
-                labels, UNKNOWN
-            )
+            display_lookup = display_grid.lookup(pose, MODEL_SIZE)
+            extras["display_bev"] = display_lookup.sample(labels, UNKNOWN)
         scores = grid.lane_scores(lookup.sample(labels, UNKNOWN))
         row["left"], row["center"], row["right"] = [
             round(score, 3) if score is not None else None for score in scores
@@ -174,7 +177,9 @@ def process_frame(
             )
         else:
             plan_lookup = lookup
-            if waypoint_planner.grid is not grid:
+            if waypoint_planner.grid is display_grid and display_lookup is not None:
+                plan_lookup = display_lookup
+            elif waypoint_planner.grid is not grid:
                 plan_lookup = waypoint_planner.grid.lookup(pose, MODEL_SIZE)
             plan_labels = plan_lookup.sample(labels, UNKNOWN)
             camera_plan = waypoint_planner.plan(plan_labels)
@@ -285,7 +290,9 @@ class Navigation:
         )
         self.blank = np.full(self.display_grid.shape, UNKNOWN, dtype=np.uint8)
         self.planner = (
-            WaypointPlanner(self.grid) if settings["policy"] == "waypoint" else None
+            WaypointPlanner(self.display_grid, straight_length_m=STRAIGHT_LOOKAHEAD_M)
+            if settings["policy"] == "waypoint"
+            else None
         )
         if settings["backend"] == "cpu":
             from smartcane.vision.segmentation_cpu import CpuSegmenter

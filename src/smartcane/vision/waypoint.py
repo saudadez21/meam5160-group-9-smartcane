@@ -11,6 +11,7 @@ PLANNING_WIDTH_M = 4.0
 CURVATURES = (-0.50, -0.25, 0.0, 0.25, 0.50)
 DIRECTIONS = ("go left", "go left", "go straight", "go right", "go right")
 PATH_LENGTH_M = 2.0
+STRAIGHT_LOOKAHEAD_M = 2.50
 FOOTPRINT_RADIUS_M = 0.28
 LATEST_START_M = 0.95
 MIN_CLEAR_M = 0.80
@@ -30,6 +31,11 @@ class PathScore:
             return 0.0
         return self.end_m - self.start_m
 
+    def clear_within(self, horizon_m):
+        if self.start_m is None or self.end_m is None:
+            return 0.0
+        return max(0.0, min(self.end_m, horizon_m) - self.start_m)
+
 
 @dataclass(frozen=True)
 class WaypointPlan:
@@ -39,10 +45,16 @@ class WaypointPlan:
 
 
 class WaypointPlanner:
-    def __init__(self, grid):
+    def __init__(self, grid, *, straight_length_m=PATH_LENGTH_M):
         self.grid = grid
-        samples = round(PATH_LENGTH_M / GRID_CELL_M)
-        self.stations_m = np.linspace(0.0, PATH_LENGTH_M, samples + 1)
+        path_lengths = tuple(
+            straight_length_m if curvature == 0 else PATH_LENGTH_M
+            for curvature in CURVATURES
+        )
+        self.station_counts = tuple(
+            round(length / GRID_CELL_M) + 1 for length in path_lengths
+        )
+        self.stations_m = GRID_CELL_M * np.arange(max(self.station_counts))
         self.centers = np.array([self._arc(k) for k in CURVATURES])
 
         half_cell = GRID_CELL_M / 2
@@ -74,7 +86,7 @@ class WaypointPlanner:
     def _score(self, labels, path, tof_blocked):
         start = end = None
         limit = "end"
-        for i, cells in enumerate(self.footprints[path]):
+        for i, cells in enumerate(self.footprints[path][: self.station_counts[path]]):
             s = float(self.stations_m[i])
             values = labels[cells]
             if tof_blocked[i] or np.any((values == 1) | (values == 2)):
@@ -108,15 +120,15 @@ class WaypointPlanner:
         paths = tuple(self._score(flat, i, mask) for i, mask in enumerate(blocked))
         if hazards is not None and hazards[1].kind == "drop":
             return WaypointPlan("stop", None, paths)
-        longest = max(path.clear_m for path in paths)
+        comparable = [path.clear_within(PATH_LENGTH_M) for path in paths]
+        longest = max(comparable)
         if longest < MIN_CLEAR_M - EPSILON:
             decision = "stop" if all(p.limit == "blocked" for p in paths) else "unknown"
             return WaypointPlan(decision, None, paths)
         choices = [
             i
-            for i, path in enumerate(paths)
-            if path.clear_m
-            >= max(MIN_CLEAR_M, longest - STRAIGHT_PREFERENCE_M) - EPSILON
+            for i, clear_m in enumerate(comparable)
+            if clear_m >= max(MIN_CLEAR_M, longest - STRAIGHT_PREFERENCE_M) - EPSILON
         ]
-        best = min(choices, key=lambda i: (abs(CURVATURES[i]), -paths[i].clear_m))
+        best = min(choices, key=lambda i: (abs(CURVATURES[i]), -comparable[i]))
         return WaypointPlan(DIRECTIONS[best], best, paths)

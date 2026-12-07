@@ -35,7 +35,7 @@ def draw_paths(panel, plan):
     for index in order:
         path = paths[index]
         points = to_pixels(np.asarray(path["points"], dtype=float))
-        stations = np.linspace(0, PATH_LENGTH_M, len(points))
+        stations = np.linspace(0, path.get("length_m", PATH_LENGTH_M), len(points))
         for begin in range(0, len(points) - 2, 4):
             polyline = points[begin : begin + 3]
             cv2.polylines(panel, [polyline], False, (213, 183, 151), 1, cv2.LINE_AA)
