@@ -53,10 +53,12 @@ def waypoint_overlay(planner, plan):
     for index, (points, score) in enumerate(
         zip(planner.centers, plan.paths, strict=True)
     ):
+        count = planner.station_counts[index]
         paths.append(
             {
                 "curvature": CURVATURES[index],
-                "points": np.round(points, 3).tolist(),
+                "points": np.round(points[:count], 3).tolist(),
+                "length_m": float(planner.stations_m[count - 1]),
                 "start_m": score.start_m,
                 "end_m": score.end_m,
                 "clear_m": round(score.clear_m, 2),

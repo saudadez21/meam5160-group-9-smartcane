@@ -6,8 +6,14 @@ import numpy as np
 
 from smartcane.vision.bev import GroundGrid
 from smartcane.vision.probability_bev import OBSERVED, GroundEvidence
-from smartcane.vision.probability_waypoint import CONFIRM_NS, ProbabilityWaypointPlanner
+from smartcane.vision.probability_waypoint import (
+    CONFIRM_NS,
+    STRAIGHT_LOOKAHEAD_M,
+    STRAIGHT_PATH,
+    ProbabilityWaypointPlanner,
+)
 from smartcane.vision.tof_hazards import LaneHazard
+from smartcane.vision.waypoint import PATH_LENGTH_M, PathScore
 
 
 class ProbabilityWaypointTest(unittest.TestCase):
@@ -56,3 +62,37 @@ class ProbabilityWaypointTest(unittest.TestCase):
         self.assertEqual(result.waypoint.decision, "stop")
         self.assertEqual(result.waypoint.stop_reason, "drop")
         self.assertEqual(result.camera_decision, "go straight")
+
+    def test_only_straight_extends_beyond_the_common_horizon(self):
+        plan = self.planner.plan(self.clear, 0).waypoint
+        self.assertEqual(plan.selected, STRAIGHT_PATH)
+        self.assertEqual(
+            [path.end_m for path in plan.paths],
+            [
+                PATH_LENGTH_M,
+                PATH_LENGTH_M,
+                STRAIGHT_LOOKAHEAD_M,
+                PATH_LENGTH_M,
+                PATH_LENGTH_M,
+            ],
+        )
+
+    def test_confirmed_distant_barrier_limits_straight_extension(self):
+        barrier = self.open.copy()
+        row = np.argmin(abs(self.grid.y - 2.45))
+        barrier[row] = (0, 0, 1)
+        evidence = GroundEvidence(barrier, barrier, barrier, self.sources, 0)
+        straight = self.planner.plan(evidence, 0).waypoint.paths[STRAIGHT_PATH]
+        self.assertEqual(straight.limit, "blocked")
+        self.assertGreater(straight.end_m, PATH_LENGTH_M)
+        self.assertLess(straight.end_m, STRAIGHT_LOOKAHEAD_M)
+
+    def test_clear_extension_breaks_near_tie_but_cannot_skip_weak_near_coverage(self):
+        left = PathScore(0.30, 2.0, "end")
+        unavailable = PathScore(None, None, "coverage")
+        costs = [0.1, 1.0, 0.2, 1.0, 1.0]
+        for start, expected in ((0.35, "go straight"), (0.60, "go left")):
+            with self.subTest(start=start):
+                straight = PathScore(start, STRAIGHT_LOOKAHEAD_M, "end")
+                paths = (left, unavailable, straight, unavailable, unavailable)
+                self.assertEqual(self.planner._choose(paths, costs).decision, expected)

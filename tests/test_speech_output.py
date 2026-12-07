@@ -69,7 +69,7 @@ class PolicyTest(unittest.TestCase):
         said = feed(policy, ["go straight"] * 5 + ["go left"] * 5)
         self.assertEqual(said, ["Straight", "Left"])
 
-    def test_return_to_straight_is_short_and_interruptible_after_two_frames(self):
+    def test_return_to_straight_reports_distance_after_two_frames(self):
         for turn in ("go left", "go right"):
             with self.subTest(turn=turn):
                 policy = SpeechPolicy()
@@ -78,7 +78,10 @@ class PolicyTest(unittest.TestCase):
                 self.assertIsNone(policy.update(row, 0.3))
                 self.assertIsNone(policy.update({"decision": turn}, 0.4))
                 self.assertIsNone(policy.update(row, 0.5))
-                self.assertEqual(policy.update(row, 0.6), SpeechCue("Straight", True))
+                self.assertEqual(
+                    policy.update(row, 0.6),
+                    SpeechCue("Straight. 1.5 meters clear", True),
+                )
                 self.assertIsNone(policy.update(row, 0.7))
 
     def test_clearance_changes_do_not_repeat_the_same_direction(self):
