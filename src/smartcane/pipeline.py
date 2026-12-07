@@ -33,6 +33,7 @@ from smartcane.vision.waypoint import (
     CURVATURES,
     MIN_CLEAR_M,
     PLANNING_WIDTH_M,
+    STRAIGHT_PATH,
     WaypointPlanner,
 )
 
@@ -125,7 +126,9 @@ def process_frame(
         "tof_right": None,
     }
     if waypoint_planner is not None or probability_planner is not None:
-        row.update(waypoint_index=None, waypoint_clear_m=None)
+        row.update(
+            waypoint_index=None, waypoint_clear_m=None, waypoint_straight_clear_m=None
+        )
     if probability_planner is not None:
         row["waypoint_stop_reason"] = None
     lookup = None
@@ -228,6 +231,9 @@ def process_frame(
             row["camera_decision"] = camera_plan.decision
             row["decision"] = plan.decision
             row["waypoint_index"] = plan.selected
+            row["waypoint_straight_clear_m"] = round(
+                plan.paths[STRAIGHT_PATH].clear_m, 2
+            )
             if extras is not None:
                 extras["waypoint"] = waypoint_overlay(waypoint_planner, plan)
             if plan.selected is not None:
@@ -241,6 +247,7 @@ def process_frame(
             camera_decision=result.camera_decision,
             decision=plan.decision,
             waypoint_index=plan.selected,
+            waypoint_straight_clear_m=round(plan.paths[STRAIGHT_PATH].clear_m, 2),
             waypoint_stop_reason=plan.stop_reason,
         )
         if plan.selected is not None:

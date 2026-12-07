@@ -46,7 +46,9 @@ Set `outputs.speech` to `"client"`, `"board"`, or `"none"`. The speech output
 uses that machine's selected audio device. A stable direction can include
 the observed walkable distance. After a left or right cue, two consecutive
 straight decisions trigger a priority "Straight" confirmation, followed by the
-clear distance when available. Stop announcements take priority. Use
+clear distance when available. When the straight corridor has at most 1.2 m
+of clear distance, a stable turn cue can interrupt an active straight cue.
+Stop announcements take priority. Use
 `smartcane connect --no-speak` to mute a viewer for one run.
 
 For a serial receiver, set `outputs.serial` to the device and

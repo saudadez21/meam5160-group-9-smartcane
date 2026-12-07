@@ -21,6 +21,7 @@ HAZARD = re.compile(r"^(obstacle|step|drop)\b\s*([0-9.]+)?")
 MAX_SPEECH_AGE_S = 3.0
 TURN_DECISIONS = {"go left", "go right"}
 STRAIGHT_CONFIRM_FRAMES = 2
+TURN_INTERRUPT_CLEAR_M = 1.2
 
 
 def phrase_for(row):
@@ -107,8 +108,15 @@ class SpeechPolicy:
             and now_s - self.spoken_at >= self.stop_repeat_s
         )
         if decision != self.spoken or repeat:
+            straight_clear_m = row.get("waypoint_straight_clear_m")
+            near_turn = (
+                self.spoken == "go straight"
+                and decision in TURN_DECISIONS
+                and type(straight_clear_m) in (float, int)
+                and 0 <= straight_clear_m <= TURN_INTERRUPT_CLEAR_M
+            )
             self.spoken, self.spoken_at = decision, now_s
-            return SpeechCue(phrase_for(row), interrupt=corrected)
+            return SpeechCue(phrase_for(row), interrupt=corrected or near_turn)
         return None
 
 
@@ -122,6 +130,7 @@ class SpeechOutput:
         )
         self.process = None
         self.speaking_stop = False
+        self.speaking_decision = None
         env = dict(os.environ)
         if sys.platform != "win32":
             env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
@@ -146,11 +155,17 @@ class SpeechOutput:
 
     def announce(self, event):
         decision = event["decision"]
-        return self.say(
+        changes_direction = (
+            decision == "go straight" and self.speaking_decision in TURN_DECISIONS
+        ) or (decision in TURN_DECISIONS and self.speaking_decision == "go straight")
+        started = self.say(
             event["text"],
-            interrupt=decision == "go straight" and event.get("interrupt") is True,
+            interrupt=changes_direction and event.get("interrupt") is True,
             stop=decision == "stop",
         )
+        if started:
+            self.speaking_decision = decision
+        return started
 
     def say(self, text, interrupt=False, *, stop=False):
         """Start speaking text. Returns False when skipped because speech is busy."""

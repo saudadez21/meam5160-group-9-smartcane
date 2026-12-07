@@ -9,11 +9,10 @@ from smartcane.vision.probability_bev import OBSERVED, GroundEvidence
 from smartcane.vision.probability_waypoint import (
     CONFIRM_NS,
     STRAIGHT_LOOKAHEAD_M,
-    STRAIGHT_PATH,
     ProbabilityWaypointPlanner,
 )
 from smartcane.vision.tof_hazards import LaneHazard
-from smartcane.vision.waypoint import PATH_LENGTH_M, PathScore
+from smartcane.vision.waypoint import PATH_LENGTH_M, STRAIGHT_PATH, PathScore
 
 
 class ProbabilityWaypointTest(unittest.TestCase):
