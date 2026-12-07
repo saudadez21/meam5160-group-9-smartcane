@@ -121,6 +121,29 @@ class GroundGrid:
         ).astype(int)
         return GridSamples(self.shape, cells[valid], scaled[:, 0], scaled[:, 1])
 
+    def unproject(self, pixels, pose, sample_size):
+        """Intersect image rays with the ground plane in the current grid frame."""
+        raw = (pixels.astype(float) + 0.5) * (
+            np.asarray(self.raw_size) / sample_size
+        ) - 0.5
+        rays = cv2.undistortPoints(raw, self.matrix, self.distortion).reshape(-1, 2)
+        directions = np.column_stack((rays, np.ones(len(rays)))) @ pose.rotation
+        usable = (directions[:, 2] < -1e-6) & (
+            (rays**2).sum(axis=1) < self.max_radius_sq
+        )
+        origin = pose.camera_to_ground(np.zeros(3))
+        ground = np.full((len(rays), 2), np.nan)
+        ground[usable] = origin[:2] - (
+            origin[2] * directions[usable, :2] / directions[usable, 2:3]
+        )
+        half = GRID_CELL_M / 2
+        inside = (
+            (ground >= (self.x[0] - half, self.y[-1] - half))
+            & (ground <= (self.x[-1] + half, self.y[0] + half))
+        ).all(axis=1)
+        ground[~inside] = np.nan
+        return ground
+
     def lane_scores(self, labels):
         near = (self.y >= 0.5) & (self.y <= 1.5)
         scores = []

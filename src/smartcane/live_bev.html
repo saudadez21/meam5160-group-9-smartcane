@@ -52,6 +52,7 @@
   </div>
   <p id="status" class="status">Waiting for the first frame...</p>
   <p id="metrics" class="muted"></p>
+  <p id="probability-bev" class="muted" hidden></p>
   <div class="legend muted">
     <span><i class="chip" style="background:#00c800"></i>Walkable</span>
     <span><i class="chip" style="background:#c800c8"></i>Road</span>
@@ -84,6 +85,7 @@
 <script>
   const preview = document.getElementById('preview');
   const canvas = document.getElementById('paths-canvas');
+  const probabilityBEV = document.getElementById('probability-bev');
   const status = document.getElementById('status');
   const metrics = document.getElementById('metrics');
   const tofPanel = document.getElementById('tof-panel');
@@ -253,6 +255,9 @@
         sequence = state.sequence;
         lastState = state;
         status.textContent = state.pose_status === 'matched' ? state.decision : `BEV unknown: ${state.pose_status}`;
+        probabilityBEV.hidden = state.bev_history_frames == null;
+        probabilityBEV.textContent = probabilityBEV.hidden ? '' :
+          `Ground view shows P(walkable). Faded cells use history from up to ${state.bev_history_frames} earlier frames.`;
         const fusion = state.tof_frames == null ? '' :
           ` | Camera only ${state.camera_decision} | ToF L/C/R ${state.tof_left ?? 'unknown'} / ` +
           `${state.tof_center ?? 'unknown'} / ${state.tof_right ?? 'unknown'}`;

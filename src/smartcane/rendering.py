@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 from smartcane.vision.bev import GRID_NEAR_M
+from smartcane.vision.probability_bev import HISTORY
 from smartcane.vision.segmentation_common import COLORS
 from smartcane.vision.waypoint import PATH_LENGTH_M, PLANNING_WIDTH_M
 
@@ -16,6 +17,18 @@ PALETTE[: len(COLORS)] = COLORS
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 CHOICES = (("LEFT", "go left"), ("FRONT", "go straight"), ("RIGHT", "go right"))
 HORIZON_M = 4.0
+
+
+def probability_colors(cells):
+    """Render P(walkable); dim cells supported exclusively by earlier frames."""
+    walkable = cells[..., :1].astype(np.float32) / 255
+    low = np.array([52, 66, 218], dtype=np.float32)
+    high = np.array([74, 210, 55], dtype=np.float32)
+    colors = low + walkable * (high - low)
+    states = cells[..., -1]
+    colors[states == HISTORY] = (colors[states == HISTORY] + UNKNOWN_COLOR) * 0.5
+    colors[states == 0] = UNKNOWN_COLOR
+    return colors.astype(np.uint8)
 
 
 def to_pixels(points):
@@ -79,8 +92,13 @@ def render(frame):
     panel = canvas[16:400, 448:832]
     panel[:] = UNKNOWN_COLOR
     near_row = round(MAP_SIZE * (1 - GRID_NEAR_M / HORIZON_M))
+    ground = (
+        probability_colors(frame.bev_probabilities)
+        if frame.bev_probabilities is not None
+        else PALETTE[frame.bev]
+    )
     panel[:near_row] = cv2.resize(
-        PALETTE[frame.bev],
+        ground,
         (MAP_SIZE, near_row),
         interpolation=cv2.INTER_NEAREST,
     )
@@ -107,5 +125,17 @@ def render(frame):
     if decision == "unknown":
         cv2.putText(
             canvas, "Unknown", (603, 497), FONT, 0.48, (191, 198, 208), 1, cv2.LINE_AA
+        )
+    if frame.bev_probabilities is not None:
+        past = frame.metadata.get("bev_history_frames", 0)
+        cv2.putText(
+            canvas,
+            f"P(walkable)   Dim: history   Earlier frames: {past}",
+            (454, 518),
+            FONT,
+            0.43,
+            (191, 198, 208),
+            1,
+            cv2.LINE_AA,
         )
     return canvas

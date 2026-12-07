@@ -162,3 +162,4 @@ class PreviewFrame:
     image: np.ndarray
     labels: np.ndarray
     bev: np.ndarray
+    bev_probabilities: np.ndarray | None = None

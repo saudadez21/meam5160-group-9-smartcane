@@ -61,6 +61,12 @@ def validate_config(config):
         raise ValueError("inference.backend must be cpu or npu")
     if inference["policy"] not in ("lanes", "waypoint"):
         raise ValueError("inference.policy must be lanes or waypoint")
+    if inference["bev_mode"] not in ("labels", "probability"):
+        raise ValueError("inference.bev_mode must be labels or probability")
+    if not 0 <= inference["bev_history_s"] <= 10:
+        raise ValueError("inference.bev_history_s must be between 0 and 10")
+    if inference["bev_mode"] == "probability" and inference["backend"] != "cpu":
+        raise ValueError("Probability BEV requires the CPU ONNX backend")
     if not 0 < inference["threshold"] <= 1 or inference["cpu_threads"] < 1:
         raise ValueError("Check inference.threshold and inference.cpu_threads")
     if preview["mode"] not in ("web", "websocket", "none"):

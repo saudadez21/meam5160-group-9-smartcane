@@ -4,6 +4,7 @@ import json
 import re
 import struct
 import zlib
+from math import prod
 from threading import Condition, Event, Thread
 
 import cv2
@@ -14,10 +15,12 @@ from websockets.sync.server import serve
 from smartcane.preview import PreviewFrame as StreamFrame
 from smartcane.rendering import HORIZON_M
 from smartcane.vision.bev import GRID_CELL_M, GRID_FAR_M, GRID_NEAR_M, UNKNOWN
+from smartcane.vision.probability_bev import PREVIEW_CHANNELS
 from smartcane.vision.segmentation_common import MODEL_SIZE
 from smartcane.vision.waypoint import PLANNING_WIDTH_M
 
 VERSION = 2
+PROBABILITY_VERSION = 3
 MAX_MESSAGE = 1024 * 1024
 LABEL_SHAPE = MODEL_SIZE[::-1]
 BEV_SHAPE = (
@@ -25,6 +28,7 @@ BEV_SHAPE = (
     round(PLANNING_WIDTH_M / GRID_CELL_M),
 )
 LEGACY_BEV_SHAPE = (round((GRID_FAR_M - GRID_NEAR_M) / GRID_CELL_M), BEV_SHAPE[1])
+PROBABILITY_BEV_SHAPE = (*BEV_SHAPE, PREVIEW_CHANNELS)
 SESSION_ID = re.compile(r"[0-9]{8}T[0-9]{6}\.[0-9]{6}Z", re.ASCII)
 HEADER = struct.Struct("!III")
 
@@ -35,7 +39,13 @@ def encode_frame(frame, quality):
     ok, jpeg = cv2.imencode(".jpg", frame.image, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
         raise RuntimeError("Could not encode the display camera frame")
-    meta = json.dumps(dict(frame.metadata, version=VERSION), separators=(",", ":"))
+    probabilities = frame.bev_probabilities
+    if probabilities is not None and (
+        probabilities.shape != PROBABILITY_BEV_SHAPE or probabilities.dtype != np.uint8
+    ):
+        raise ValueError("Unexpected probability BEV shape or type")
+    version = PROBABILITY_VERSION if probabilities is not None else VERSION
+    meta = json.dumps(dict(frame.metadata, version=version), separators=(",", ":"))
     header = meta.encode("utf-8")
     labels = zlib.compress(frame.labels.tobytes(), level=1)
     return b"".join(
@@ -45,6 +55,7 @@ def encode_frame(frame, quality):
             jpeg.tobytes(),
             labels,
             frame.bev.tobytes(),
+            probabilities.tobytes() if probabilities is not None else b"",
         )
     )
 
@@ -59,10 +70,18 @@ def decode_frame(message):
     if not all((meta_size, jpeg_size, label_size)) or bev_start >= len(message):
         raise ValueError("Invalid frame payload lengths")
     meta = json.loads(message[HEADER.size : jpeg_start])
-    if not isinstance(meta, dict) or meta.get("version") not in (1, VERSION):
+    if not isinstance(meta, dict) or meta.get("version") not in (
+        1,
+        VERSION,
+        PROBABILITY_VERSION,
+    ):
         raise ValueError("Unsupported frame metadata version")
-    bev_shape = BEV_SHAPE if meta["version"] == VERSION else LEGACY_BEV_SHAPE
-    if len(message) - bev_start != bev_shape[0] * bev_shape[1]:
+    bev_shape = LEGACY_BEV_SHAPE if meta["version"] == 1 else BEV_SHAPE
+    probability_start = bev_start + prod(bev_shape)
+    probability_size = (
+        prod(PROBABILITY_BEV_SHAPE) if meta["version"] == PROBABILITY_VERSION else 0
+    )
+    if len(message) != probability_start + probability_size:
         raise ValueError("Unexpected display BEV size")
     session = meta.get("session_id")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
@@ -95,16 +114,26 @@ def decode_frame(message):
     )
     if image is None or image.shape[:2] != LABEL_SHAPE:
         raise ValueError("Unexpected display image size")
-    bev = np.frombuffer(message, np.uint8, offset=bev_start).reshape(bev_shape)
+    bev = np.frombuffer(
+        message, np.uint8, offset=bev_start, count=prod(bev_shape)
+    ).reshape(bev_shape)
     if bev_shape != BEV_SHAPE:
         padded = np.full(BEV_SHAPE, UNKNOWN, dtype=np.uint8)
         padded[-bev_shape[0] :] = bev
         bev = padded
+    probabilities = (
+        np.frombuffer(message, np.uint8, offset=probability_start).reshape(
+            PROBABILITY_BEV_SHAPE
+        )
+        if probability_size
+        else None
+    )
     return StreamFrame(
         meta,
         image,
         np.frombuffer(labels, np.uint8).reshape(LABEL_SHAPE),
         bev,
+        probabilities,
     )
 
 

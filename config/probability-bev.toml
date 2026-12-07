@@ -1,0 +1,4 @@
+[inference]
+backend = "cpu"
+bev_mode = "probability"
+bev_history_s = 3.0

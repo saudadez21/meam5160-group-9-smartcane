@@ -86,6 +86,17 @@ uv run --locked --extra cpu smartcane render recordings/outdoor_004 \
   --config config/cpu.toml --start 40 --seconds 15 --fps 5 --output demo.mp4
 ```
 
+### Probability BEV experiment
+
+Use `--config config/probability-bev.toml` with `replay` or `render`. The BEV
+displays walkable probability from the existing three-class ONNX model. Faded
+cells use aligned history and gray cells lack observations. The waypoint
+overlay shows the decision from the current frame's label map.
+
+The default `inference.bev_history_s` is 3 seconds of recorded time. Set it to
+0 for a single-frame probability view. IMU orientation and tracked ground
+features align the history. An invalid pose or failed alignment clears it.
+
 ## Record while running
 
 Pass `--record` to `start` or set `recording.enabled = true`. It saves a

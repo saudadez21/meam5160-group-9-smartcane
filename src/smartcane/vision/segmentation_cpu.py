@@ -24,10 +24,13 @@ class CpuSegmenter:
             raise ValueError("Expected a PP-LiteSeg model with input shape 1x3x352x640")
         self.input_name = input_node.name
 
-    def predict(self, frame):
+    def predict_logits(self, frame):
         resized, tensor = preprocess(frame)
         logits = self.session.run(None, {self.input_name: tensor})[0]
         if logits.shape != (1, len(COLORS), *MODEL_SIZE[::-1]):
             raise ValueError("Expected three PP-LiteSeg output channels at 640x352")
-        labels = logits[0].argmax(axis=0).astype(np.uint8)
-        return resized, labels
+        return resized, logits[0]
+
+    def predict(self, frame):
+        resized, logits = self.predict_logits(frame)
+        return resized, logits.argmax(axis=0).astype(np.uint8)

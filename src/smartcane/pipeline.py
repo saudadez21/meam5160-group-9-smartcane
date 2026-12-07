@@ -7,16 +7,17 @@ import numpy as np
 
 from smartcane.calibration.common import IMAGE_SIZE
 from smartcane.calibration.geometry import load_intrinsics
+from smartcane.geometry import quaternion_rotation
 from smartcane.preview import TOF_MAX_FRAME_GAP_NS, PreviewFrame
-from smartcane.rendering import HORIZON_M
+from smartcane.rendering import HORIZON_M, probability_colors
 from smartcane.vision.bev import (
     GRID_CELL_M,
-    GRID_FAR_M,
     UNKNOWN,
     GroundGrid,
     MountCalibration,
     lane_decision,
 )
+from smartcane.vision.probability_bev import ProbabilityBEV
 from smartcane.vision.segmentation_common import COLORS, MODEL_SIZE
 from smartcane.vision.tof_hazards import (
     LANES,
@@ -76,7 +77,7 @@ def bev_frame(grid, segmentation_width, bev_width):
         "x_min_m": float(grid.x[0] - GRID_CELL_M / 2),
         "x_max_m": float(grid.x[-1] + GRID_CELL_M / 2),
         "near_m": float(grid.y[-1] - GRID_CELL_M / 2),
-        "far_m": GRID_FAR_M,
+        "far_m": float(grid.y[0] + GRID_CELL_M / 2),
     }
 
 
@@ -93,6 +94,7 @@ def process_frame(
     *,
     waypoint_planner=None,
     display_grid=None,
+    probability_bev=None,
     clock_ns=time.monotonic_ns,
 ):
     """Segment a frame, match its IMU pose and decide on a direction."""
@@ -136,8 +138,36 @@ def process_frame(
         row["pose_status"] = str(exc)
 
     started = time.monotonic_ns()
-    resized, labels = segmenter.predict(raw)
+    probability_preview = extras is not None and probability_bev is not None
+    if probability_preview:
+        resized, logits = segmenter.predict_logits(raw)
+        labels = logits.argmax(axis=0).astype(np.uint8)
+    else:
+        resized, labels = segmenter.predict(raw)
     row["infer_ms"] = round((time.monotonic_ns() - started) / 1e6, 1)
+    display_lookup = None
+    if lookup is not None and extras is not None and display_grid is not None:
+        display_lookup = display_grid.lookup(pose, MODEL_SIZE)
+        extras["display_bev"] = display_lookup.sample(labels, UNKNOWN)
+    if probability_preview:
+        if display_lookup is None:
+            view, history_count = probability_bev.reset()
+        else:
+            world_from_ground = (
+                quaternion_rotation(orientation.quaternion)
+                @ mount.camera_to_imu
+                @ pose.rotation
+            )
+            view, history_count = probability_bev.update(
+                frame_ns,
+                resized,
+                labels,
+                logits,
+                display_lookup,
+                pose,
+                world_from_ground[:2, :2],
+            )
+        extras.update(bev_probabilities=view, bev_history_frames=history_count)
     hazards = None
     if tof is not None:
         frames = tof.recent_frames()
@@ -157,10 +187,6 @@ def process_frame(
                     points, tentative = tof_ground_points(nearest, tof_pose)
                     extras["tof_points"] = points[~tentative]
     if lookup is not None:
-        if extras is not None and display_grid is not None:
-            extras["display_bev"] = display_grid.lookup(pose, MODEL_SIZE).sample(
-                labels, UNKNOWN
-            )
         scores = grid.lane_scores(lookup.sample(labels, UNKNOWN))
         row["left"], row["center"], row["right"] = [
             round(score, 3) if score is not None else None for score in scores
@@ -199,17 +225,20 @@ def draw_tof(panel, grid, points):
     height, width = panel.shape[:2]
     sx = width / (grid.x[-1] - grid.x[0] + GRID_CELL_M)
     sy = height / grid.shape[0] / GRID_CELL_M
+    far = grid.y[0] + GRID_CELL_M / 2
     for (x, y, _), kind in zip(points, classify_points(points), strict=True):
         col = round((x - grid.x[0] + GRID_CELL_M / 2) * sx)
-        row = round((GRID_FAR_M - y) * sy)
+        row = round((far - y) * sy)
         if 0 <= col < width and 0 <= row < height:
             cv2.circle(panel, (col, row), 4, (0, 0, 0), -1)
             cv2.circle(panel, (col, row), 3, TOF_COLORS[kind], -1)
     return panel
 
 
-def bev_panel(grid, lookup, resized, labels, real_image):
-    if lookup is None:
+def bev_panel(grid, lookup, resized, labels, real_image, *, probabilities=None):
+    if probabilities is not None:
+        colors = probability_colors(probabilities)
+    elif lookup is None:
         colors = np.full((*grid.shape, 3), 50, dtype=np.uint8)
     elif real_image:
         colors = lookup.sample(resized, 50)
@@ -220,8 +249,9 @@ def bev_panel(grid, lookup, resized, labels, real_image):
         colors[known] = COLORS[projected[known]]
     panel = cv2.resize(colors, (320, MODEL_SIZE[1]), interpolation=cv2.INTER_NEAREST)
     height, width = panel.shape[:2]
-    for distance in (0.5, 1.0, 1.5, 2.0, 2.5):
-        row = round((GRID_FAR_M - distance) / GRID_CELL_M * height / grid.shape[0])
+    far = grid.y[0] + GRID_CELL_M / 2
+    for distance in np.arange(0.5, far + 1e-6, 0.5):
+        row = round((far - distance) / GRID_CELL_M * height / grid.shape[0])
         cv2.line(panel, (0, row), (width - 1, row), (220, 220, 220), 1)
         cv2.putText(
             panel,
@@ -284,6 +314,11 @@ class Navigation:
             far_m=HORIZON_M,
         )
         self.blank = np.full(self.display_grid.shape, UNKNOWN, dtype=np.uint8)
+        self.probability_bev = (
+            ProbabilityBEV(self.display_grid, settings["bev_history_s"])
+            if settings.get("bev_mode") == "probability"
+            else None
+        )
         self.planner = (
             WaypointPlanner(self.grid) if settings["policy"] == "waypoint" else None
         )
@@ -312,6 +347,7 @@ class Navigation:
             extras=extras,
             waypoint_planner=self.planner,
             display_grid=self.display_grid,
+            probability_bev=self.probability_bev,
             clock_ns=(lambda: stamp) if recorded else time.monotonic_ns,
         )
         return row, image, labels, lookup, extras
@@ -319,9 +355,13 @@ class Navigation:
 
 def preview_frame(nav, result, metadata):
     row, image, labels, _, extras = result
+    meta = dict(metadata, decision=row["decision"], waypoint=extras.get("waypoint"))
+    if "bev_history_frames" in extras:
+        meta["bev_history_frames"] = extras["bev_history_frames"]
     return PreviewFrame(
-        dict(metadata, decision=row["decision"], waypoint=extras.get("waypoint")),
+        meta,
         image,
         labels,
         extras.get("display_bev", nav.blank),
+        extras.get("bev_probabilities"),
     )

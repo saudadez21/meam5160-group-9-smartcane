@@ -2,6 +2,7 @@
 
 import importlib.util
 import unittest
+from dataclasses import replace
 from queue import Queue
 from threading import Event, Thread
 
@@ -20,6 +21,7 @@ from smartcane.stream import (  # noqa: E402
     HEADER,
     LABEL_SHAPE,
     LEGACY_BEV_SHAPE,
+    PROBABILITY_BEV_SHAPE,
     StreamFrame,
     StreamServer,
     decode_frame,
@@ -81,6 +83,18 @@ class DemoTest(unittest.TestCase):
         restored = decode_frame(legacy).bev
         np.testing.assert_array_equal(restored[-LEGACY_BEV_SHAPE[0] :], 0)
         np.testing.assert_array_equal(restored[: -LEGACY_BEV_SHAPE[0]], 255)
+
+    def test_wire_frame_preserves_probability_and_visibility(self):
+        probabilities = np.zeros(PROBABILITY_BEV_SHAPE, dtype=np.uint8)
+        probabilities[3, 4] = [229, 16, 10, 2]
+        frame = replace(demo_frame(), bev_probabilities=probabilities)
+        payload = encode_frame(frame, 70)
+        decoded = decode_frame(payload)
+        np.testing.assert_array_equal(decoded.bev, frame.bev)
+        np.testing.assert_array_equal(decoded.bev_probabilities, probabilities)
+        self.assertEqual(render(decoded).shape, (*CANVAS_SIZE[::-1], 3))
+        with self.assertRaises(ValueError):
+            decode_frame(payload[:-1])
 
     def test_slow_viewer_receives_only_the_latest_frame(self):
         try:

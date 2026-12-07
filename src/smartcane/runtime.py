@@ -55,7 +55,8 @@ class Presenter:
             host, port = self.preview["bind"], self.preview["port"]
             print(f"Listening on {host}:{port}/live", flush=True)
         elif self.preview["mode"] == "web":
-            self.web = LivePreview(tof, bev_frame(nav.grid, MODEL_SIZE[0], 320))
+            self.web_grid = nav.display_grid if nav.probability_bev else nav.grid
+            self.web = LivePreview(tof, bev_frame(self.web_grid, MODEL_SIZE[0], 320))
             page = files("smartcane").joinpath("live_bev.html").read_bytes()
             stack.enter_context(
                 preview_server(
@@ -132,11 +133,19 @@ class Presenter:
             )
             self.socket.publish(self.encoder(frame, self.preview["jpeg_quality"]))
         elif self.web is not None:
+            probabilities = extras.get("bev_probabilities")
             bev = bev_panel(
-                self.nav.grid, lookup, image, labels, self.preview["bev_image"]
+                self.web_grid,
+                lookup,
+                image,
+                labels,
+                self.preview["bev_image"],
+                probabilities=probabilities,
             )
             if "tof_points" in extras:
-                draw_tof(bev, self.nav.grid, extras["tof_points"])
+                draw_tof(bev, self.web_grid, extras["tof_points"])
+            if probabilities is not None:
+                row = dict(row, bev_history_frames=extras["bev_history_frames"])
             self.web.publish(
                 number,
                 np.hstack((overlay(image, labels), bev)),
